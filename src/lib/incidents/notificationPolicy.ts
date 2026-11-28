@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isDiskErrorEvent, type DISK_ERROR_KINDS } from "./observations";
 
 const identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const windows = z.array(z.object({
@@ -47,9 +48,27 @@ const labels = {
     oom: "Host ran out of memory", cgroupOom: "Memory group limit reached", oomBody: "The Linux kernel killed a process", pressure: "Sustained memory pressure", ioPressure: "Sustained disk I/O pressure", cpuPressure: "Sustained CPU contention" },
 };
 
+const diskErrors = {
+  ru: {
+    "disk.read-error": "Ошибка чтения с диска",
+    "disk.write-error": "Ошибка записи на диск",
+    "disk.filesystem-error": "Ошибка файловой системы",
+    "disk.read-only": "Файловая система перешла в режим чтения",
+  },
+  en: {
+    "disk.read-error": "Disk read error",
+    "disk.write-error": "Disk write error",
+    "disk.filesystem-error": "Filesystem error",
+    "disk.read-only": "Filesystem switched to read-only",
+  },
+} satisfies Record<"ru" | "en", Record<typeof DISK_ERROR_KINDS[number], string>>;
+
 export function incidentMessage(kind: string, locale: string, incidentKind: string) {
   const copy = locale === "ru" ? labels.ru : labels.en;
   if (kind === "restart") return { title: locale === "ru" ? "Обнаружен перезапуск" : "Restart detected", body: "Docker" };
+  if (kind === "observed" && isDiskErrorEvent(incidentKind)) {
+    return { title: diskErrors[locale === "ru" ? "ru" : "en"][incidentKind], body: copy.details };
+  }
   if (kind === "observed") return {
     title: incidentKind === "host.cgroup-oom" ? copy.cgroupOom : copy.oom,
     body: copy.oomBody,

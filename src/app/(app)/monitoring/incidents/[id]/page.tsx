@@ -1,3 +1,4 @@
+import { isDiskErrorEvent, isOomEvent } from "@/lib/incidents/observations";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge, Card, CardHeader } from "@/components/ui";
@@ -47,7 +48,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
   const observed = incident.status === "observed";
-  const nextAction = observed ? incident.kind === "host.cgroup-oom" ? d.cgroupOomCheck : d.oomCheck
+  const nextAction = isOomEvent(incident.kind) ? incident.kind === "host.cgroup-oom" ? d.cgroupOomCheck : d.oomCheck
+    : isDiskErrorEvent(incident.kind) ? d.diskErrorCheck
     : pressure ? pressureCheck : media ? d.mediaQueueCheck : http ? d.httpCheck : docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
@@ -88,7 +90,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring?view=incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {pressure?.label ?? media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? (observed ? incident.sourceId : incident.resourceId)}</h1>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {pressure?.label ?? media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? (isOomEvent(incident.kind) ? incident.sourceId : incident.resourceId)}</h1>
           {observed && <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{d.observed}</Badge>}
           {!observed && !restart && <Badge tone={incident.recoveredAt ? "ok" : media || pressure ? "warn" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : pressureStale ? d.pressureUnconfirmed : mediaStale ? d.mediaQueueUnconfirmed : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
         </div>

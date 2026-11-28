@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { isOomEvent, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
+import { isPointIncident, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
 import { recordFilesystem } from "./filesystems";
 import { recordAvailability } from "./availability";
@@ -12,7 +12,7 @@ import { pressureSignalForKind, pressureSignals } from "./hostPressurePolicy";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
-const OOM_NOTIFICATION_INTERVAL_MS = 5 * 60_000;
+const POINT_NOTIFICATION_INTERVAL_MS = 5 * 60_000;
 
 export class CheckpointConflict extends Error {}
 export class UnknownMonitorSource extends Error {}
@@ -137,19 +137,19 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
       if (event.kind === "disk.smart-reading" && (age < -30_000 || !(await recordSmartReading(tx, sourceId, event, observedFacts, alertableIds.has(eventId))))) continue;
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
-      if (isOomEvent(kind)) {
+      if (isPointIncident(kind)) {
         const incident = await tx.infrastructureIncident.create({ data: {
           sourceId, resourceId, kind, openingEventId: eventId, startedAt: observedAt, lastObservedAt: observedAt,
           // Use the historical bucket for point events. There is no recovery observation.
-          recoveredAt: observedAt, occurrences: 1, severity: kind === "host.oom" ? "error" : "warn", impact: "unknown",
+          recoveredAt: observedAt, occurrences: 1, severity: kind === "host.cgroup-oom" ? "warn" : "error", impact: "unknown",
         } });
         if (alertableIds.has(eventId)) {
           const recentAlert = await tx.infrastructureIncident.findFirst({
             where: {
               sourceId, resourceId, kind,
               startedAt: {
-                gt: new Date(observedAt.getTime() - OOM_NOTIFICATION_INTERVAL_MS),
-                lt: new Date(observedAt.getTime() + OOM_NOTIFICATION_INTERVAL_MS),
+                gt: new Date(observedAt.getTime() - POINT_NOTIFICATION_INTERVAL_MS),
+                lt: new Date(observedAt.getTime() + POINT_NOTIFICATION_INTERVAL_MS),
               },
               transitions: { some: { kind: "observed" } },
             },
@@ -175,7 +175,7 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
 export type IncidentQuery = { sourceId?: string; resourceId?: string; limit?: number; state?: "active" | "recovered" };
 
 function summarize<T extends { kind: string; recoveredAt: Date | null; occurrences: number }>(incident: T) {
-  const status = isOomEvent(incident.kind) ? "observed" : incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
+  const status = isPointIncident(incident.kind) ? "observed" : incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
   return { ...incident, status };
 }
 
@@ -217,7 +217,7 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     : pressure ? pressure.sampleKind
     : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", ...Object.values(pressureSignals).map(signal => signal.sampleKind), ...OOM_KINDS] };
   const [recent, legacySmart, linkedSmart, openingObservation, relatedIncidents] = await Promise.all([
-    isOomEvent(row.kind) ? [] : prisma.monitorObservation.findMany({
+    isPointIncident(row.kind) ? [] : prisma.monitorObservation.findMany({
       where: {
         ...where, observedAt: { gte: row.startedAt, lte: row.lastObservedAt }, eventId: { not: row.openingEventId },
         kind: timelineKind,

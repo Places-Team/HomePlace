@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { hostPressureLabels } from "@/lib/incidents/hostPressure";
 import { pressureSignalForKind, PRESSURE_STALE_MS } from "@/lib/incidents/hostPressurePolicy";
 import { markIncidentSeen } from "@/actions/incidents";
+import { isOomEvent } from "@/lib/incidents/observations";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, CardHeader } from "@/components/ui";
 import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
@@ -68,7 +69,7 @@ export async function IncidentJournal({ locale }: { locale: string }) {
         {rows.map(incident => {
           const eventId = incident.openingEventId;
           const observed = incident.status === "observed";
-          const label = observed ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId) ?? pressureLabels.get(eventId)
+          const label = isOomEvent(incident.kind) ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId) ?? pressureLabels.get(eventId)
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
           const pressureStale = pressureSignalForKind(incident.kind) && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;

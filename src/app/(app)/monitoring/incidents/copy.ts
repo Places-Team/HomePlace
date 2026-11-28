@@ -1,3 +1,5 @@
+import { isDiskErrorEvent } from "@/lib/incidents/observations";
+
 const en = {
   title: "Incident journal", active: "Active problems", recovered: "Recent recoveries", recurring: "Recurring",
   risks: "Needs attention", history: "Recent activity", moreHistory: "More events",
@@ -10,6 +12,7 @@ const en = {
   oomCheck: "Review memory pressure and swap activity on this host around the event.",
   cgroupOomCheck: "Review the affected container or service and its memory limit.",
   observed: "Recorded",
+  diskErrorCheck: "Check the affected device, kernel messages, SMART readings, and the latest backup.",
   ioPressure: "Sustained disk I/O pressure", ioPressureWindow: "Full I/O stalls over 10 min",
   ioPressureCheck: "Review storage latency and disk activity on this host.",
   cpuPressure: "Sustained CPU contention", cpuPressureWindow: "CPU wait over 10 min",
@@ -91,6 +94,7 @@ const ru: typeof en = {
   oomCheck: "Проверьте нагрузку на память и активность swap на хосте в момент события.",
   cgroupOomCheck: "Проверьте затронутый контейнер или сервис и его лимит памяти.",
   observed: "Зафиксировано",
+  diskErrorCheck: "Проверьте накопитель, сообщения ядра, показания SMART и последнюю резервную копию.",
   ioPressure: "Устойчивые задержки дискового ввода-вывода", ioPressureWindow: "Полный простой из-за ввода-вывода за 10 мин",
   ioPressureCheck: "Проверьте задержку накопителей и нагрузку на диски этого хоста.",
   cpuPressure: "Устойчивое ожидание процессора", cpuPressureWindow: "Ожидание процессора за 10 мин",
@@ -171,6 +175,7 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (isDiskErrorEvent(kind)) return copy.events[kind];
   if (kind === "host.cpu-pressure") return copy.cpuPressure;
   if (kind === "host.io-pressure") return copy.ioPressure;
   if (kind === "host.memory-pressure") return copy.memoryPressure;

@@ -8,9 +8,18 @@ const resourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const cursor = z.string().regex(/^[A-Za-z0-9._:;=+-]{1,512}$/);
 const base = { eventId: cursor, resourceId, observedAt: z.string().datetime({ offset: true }) };
 export const OOM_KINDS = ["host.oom", "host.cgroup-oom"] as const;
+export const DISK_ERROR_KINDS = ["disk.read-error", "disk.write-error", "disk.filesystem-error", "disk.read-only"] as const;
 
 export function isOomEvent(kind: string): kind is typeof OOM_KINDS[number] {
   return kind === OOM_KINDS[0] || kind === OOM_KINDS[1];
+}
+
+export function isDiskErrorEvent(kind: string): kind is typeof DISK_ERROR_KINDS[number] {
+  return DISK_ERROR_KINDS.some(candidate => candidate === kind);
+}
+
+export function isPointIncident(kind: string) {
+  return isOomEvent(kind) || isDiskErrorEvent(kind);
 }
 
 export const observationSchema = z.discriminatedUnion("kind", [
@@ -22,7 +31,7 @@ export const observationSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("availability.sample"), reading: availabilityReadingSchema }).strict(),
   z.object({ ...base, kind: z.literal("backup.sample"), reading: backupReadingSchema }).strict(),
   z.object({ ...base, kind: z.enum(OOM_KINDS), resourceId: z.literal("memory") }).strict(),
-  z.object({ ...base, kind: z.enum(["disk.controller-reset", "disk.read-error", "disk.write-error", "disk.filesystem-error", "disk.read-only"]) }).strict(),
+  z.object({ ...base, kind: z.enum(["disk.controller-reset", ...DISK_ERROR_KINDS]) }).strict(),
 ]);
 
 export const sourceBatchSchema = z.object({

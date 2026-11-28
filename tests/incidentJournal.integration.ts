@@ -103,6 +103,40 @@ test("Prometheus host pressure signals recover independently on sustained low re
   assert.equal(await prisma.incidentTransition.count({ where: { incidentId: cpu.id, kind: "opened" } }), 1);
 });
 
+test("disk errors keep individual records and rate limit live alerts per device", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const sourceId = "test-kernel-storage";
+  const now = new Date();
+  await prisma.monitorSource.create({ data: { id: sourceId } });
+  const event = (id: string, kind: "disk.read-error" | "disk.write-error" | "disk.filesystem-error" | "disk.read-only", resourceId: string, age: number) =>
+    ({ eventId: id, kind, resourceId, observedAt: new Date(now.getTime() - age).toISOString() });
+  const batch: SourceBatch = { checkpoint: "io1", previousCheckpoint: null, replay: false, observations: [
+    event("read-1", "disk.read-error", "disk:vault", 4000),
+    event("read-2", "disk.read-error", "disk:vault", 3000),
+    event("read-other", "disk.read-error", "disk:shares", 2000),
+    event("readonly", "disk.read-only", "disk:vault", 1000),
+    event("old-write", "disk.write-error", "disk:vault", 360_000),
+  ] };
+  await ingestObservations(sourceId, batch, now);
+  await ingestObservations(sourceId, batch, now);
+  await ingestObservations(sourceId, { checkpoint: "io2", previousCheckpoint: batch.checkpoint, replay: true, observations: [
+    event("fs-error", "disk.filesystem-error", "disk:vault", 500),
+  ] }, now);
+  const records = await listIncidents({ sourceId, state: "recovered" });
+  assert.equal(records.length, 6);
+  assert.ok(records.every(row => row.status === "observed" && row.recoveryEventId === null && row.severity === "error"));
+  assert.deepEqual(await listIncidents({ sourceId, state: "active" }), []);
+  const readOnly = records.find(row => row.openingEventId === "readonly");
+  assert.ok(readOnly);
+  assert.deepEqual((await readIncident(readOnly.id))?.timeline.map(row => row.kind), ["disk.read-only"]);
+  const alerts = await prisma.incidentTransition.findMany({
+    where: { incident: { sourceId } }, orderBy: { observedAt: "asc" },
+  });
+  assert.deepEqual(alerts.map(row => [row.eventId,row.kind,row.deliveryState]), [
+    ["read-1","observed","pending"], ["read-other","observed","pending"], ["readonly","observed","pending"],
+  ]);
+});
+
 test("OOM observations survive replay as historical events without implying recovery", async (t) => {
   t.after(() => prisma.$disconnect());
   const sourceId = "test-kernel-memory";

@@ -10,7 +10,9 @@ import { SmartMetrics } from "../../SmartReading";
 export default async function DiskSmartPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await pageUser();
   if (!canEdit(user)) notFound();
-  const disk = await readSmartHistory((await params).id);
+  const id = (await params).id;
+  // Standalone Next can pass the encoded colon through to dynamic route params.
+  const disk = await readSmartHistory(id.replace(/^disk%3a/i, "disk:"));
   if (!disk) notFound();
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);

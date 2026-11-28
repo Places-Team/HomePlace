@@ -47,7 +47,7 @@ const labels = {
 
 export function incidentMessage(kind: string, locale: string, incidentKind: string) {
   const copy = locale === "ru" ? labels.ru : labels.en;
-  const topics: Record<string, string> = { "disk.link": copy.disk, "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup };
+  const topics: Record<string, string> = { "disk.link": copy.disk, "disk.smart": "SMART", "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup };
   const body = topics[incidentKind] ?? (incidentKind.startsWith("availability.") ? copy.availability : copy.details);
   return { title: kind === "worsened" ? copy.worsened : kind === "recovered" ? copy.recovered : copy.opened, body };
 }

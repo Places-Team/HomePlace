@@ -1,26 +1,23 @@
 import "server-only";
+import { randomUUID } from "node:crypto";
 import { getSetting, setSetting, prisma } from "./db";
 import { proxmoxConfig } from "./integrations";
 import { nodes, disks, diskSmart, type DiskSmartCounters } from "./proxmox";
-import { notify } from "./notify";
+import { settings } from "./config";
+import { ingestObservations } from "./incidents/journal";
+import type { Observation } from "./incidents/observations";
+import { SMART_POLL_MS, SMART_SOURCE, smartResourceLinks } from "./incidents/smartHistory";
+import { smartHealthVerdict, smartReadingSchema } from "./incidents/smartPolicy";
 
 /**
- * SMART drift watch.
- *
- * A disk rarely dies all at once — it starts remapping sectors, then leaving
- * some pending, then failing to read them. The absolute count matters less than
- * the *change*: eight reallocated sectors that have sat at eight for a year are
- * fine; eight that became twelve last night are a warning to copy your data off.
- *
- * So this keeps a snapshot of the failing-sector counters and, on a slow
- * cadence, compares. Only an increase (or a health verdict falling from PASSED)
- * is worth a message — the first run just records the baseline silently, so the
- * known-eight does not page anyone. Reads SMART through Proxmox, which already
- * has privileged access to the disks the panel's own container does not.
+ * Read disk SMART through Proxmox and retain counter changes in the journal.
+ * A known remap count establishes the baseline for its disk. Current unsafe
+ * readings, such as pending sectors or a failed verdict, can open an incident.
  */
 
 export type SmartDisk = {
   node: string;
+  stableId: string | null;
   devpath: string;
   model: string;
   sizeGB: number;
@@ -29,9 +26,6 @@ export type SmartDisk = {
   type: string;
   counters: DiskSmartCounters;
 };
-
-const SNAPSHOT_KEY = "smart.snapshot";
-type Snapshot = Record<string, { reallocated: number | null; pending: number | null; uncorrectable: number | null; health: string }>;
 
 /**
  * What to watch, and whether to watch at all.
@@ -59,7 +53,8 @@ export async function saveSmartConfig(input: SmartConfig): Promise<void> {
 }
 
 let cache: { at: number; disks: SmartDisk[] } | null = null;
-let lastCheck = 0;
+let timer: ReturnType<typeof setInterval> | undefined;
+let running = false;
 
 /** Current SMART for every physical disk Proxmox can see. Cached five minutes. */
 export async function smartDisks(): Promise<SmartDisk[]> {
@@ -71,6 +66,7 @@ export async function smartDisks(): Promise<SmartDisk[]> {
     for (const disk of await disks(node.node)) {
       out.push({
         node: node.node,
+        stableId: disk.stableId,
         devpath: disk.devpath,
         model: disk.model,
         sizeGB: Math.round(disk.size / 1e9),
@@ -85,54 +81,47 @@ export async function smartDisks(): Promise<SmartDisk[]> {
   return out;
 }
 
-/**
- * Compare the failing-sector counters to the last snapshot and raise a
- * notification on any worsening. Runs at most hourly; safe to call every tick.
- */
-export async function checkSmartDrift(): Promise<void> {
-  if (Date.now() - lastCheck < 3_600_000) return;
-  if (!(await proxmoxConfig())) return;
-  const cfg = await smartConfig();
-  if (!cfg.enabled) return;
-  lastCheck = Date.now();
-
+/** Keep one baseline per physical disk and publish changes through the incident journal. */
+export async function collectSmartReadings(): Promise<void> {
+  const { enabled, ...flags } = await smartConfig();
+  if (!enabled) return;
   const current = await smartDisks();
-  if (current.length === 0) return;
-
-  const prev = (await getSetting<Snapshot | null>(SNAPSHOT_KEY, null)) ?? null;
-  const next: Snapshot = {};
-  const alerts: { title: string; body: string; severity: "warn" | "error" }[] = [];
-
-  for (const d of current) {
-    next[d.devpath] = { ...d.counters, health: d.health };
-    const was = prev?.[d.devpath];
-    if (!was) continue; // first sighting — baseline only, no alert
-
-    const rose = (label: string, before: number | null, after: number | null): string | null =>
-      before != null && after != null && after > before ? `${label} ${before} → ${after}` : null;
-
-    const changes = [
-      cfg.reallocated ? rose("reallocated", was.reallocated, d.counters.reallocated) : null,
-      cfg.pending ? rose("pending", was.pending, d.counters.pending) : null,
-      cfg.uncorrectable ? rose("uncorrectable", was.uncorrectable, d.counters.uncorrectable) : null,
-    ].filter((x): x is string => x !== null);
-
-    const healthFell = cfg.health && was.health === "PASSED" && d.health !== "PASSED";
-
-    if (changes.length > 0 || healthFell) {
-      const name = `${d.model || d.devpath} (${d.sizeGB}GB)`;
-      const parts = [...changes];
-      if (healthFell) parts.push(`SMART: ${d.health}`);
-      // Pending/uncorrectable rising, or a failed verdict, is the serious kind.
-      const severe = healthFell || (d.counters.pending ?? 0) > (was.pending ?? 0) || (d.counters.uncorrectable ?? 0) > (was.uncorrectable ?? 0);
-      alerts.push({ title: `💽 ${name}`, body: parts.join(", "), severity: severe ? "error" : "warn" });
-    }
+  const links = smartResourceLinks(process.env.HOMEPLACE_SMART_RESOURCES);
+  const now = new Date();
+  const readings: Observation[] = [];
+  for (const disk of current) {
+    if (!disk.stableId) continue;
+    const safeLabel = disk.model.trim().replace(/[^\p{L}\p{N} ._()+-]/gu, "").slice(0, 100);
+    const { reportedVerdict, ...counters } = disk.counters;
+    const reading = smartReadingSchema.safeParse({ ...counters, node: disk.node, label: safeLabel || "Disk", verdict: smartHealthVerdict(reportedVerdict, disk.health) });
+    if (!reading.success) continue;
+    readings.push({
+      kind: "disk.smart-reading", resourceId: disk.stableId, eventId: randomUUID(),
+      observedAt: now.toISOString(), reading: reading.data, flags, linkedResourceId: links.get(disk.stableId) ?? null,
+    });
   }
-
-  await setSetting(SNAPSHOT_KEY, next);
-
-  for (const a of alerts) {
-    await prisma.event.create({ data: { type: "system", severity: a.severity, title: a.title, detail: a.body } });
-    await notify({ type: "system", severity: a.severity, title: a.title, body: a.body });
+  if (!readings.length) return;
+  const source = await prisma.monitorSource.upsert({ where: { id: SMART_SOURCE }, create: { id: SMART_SOURCE }, update: {} });
+  let cursor = source.checkpoint;
+  for (let offset = 0; offset < readings.length; offset += 50) {
+    const result = await ingestObservations(SMART_SOURCE, {
+      previousCheckpoint: cursor, checkpoint: randomUUID(), replay: false, observations: readings.slice(offset, offset + 50),
+    }, now);
+    cursor = result.checkpoint;
   }
+}
+
+async function poll() {
+  if (running) return;
+  running = true;
+  try { await collectSmartReadings(); }
+  catch { console.error("SMART evidence collection failed"); }
+  finally { running = false; }
+}
+
+export function startSmartCollector() {
+  if (timer || !settings.monitorEnabled()) return;
+  setTimeout(() => void poll(), 18_000).unref();
+  timer = setInterval(() => void poll(), SMART_POLL_MS);
+  timer.unref();
 }

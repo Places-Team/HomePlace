@@ -7,12 +7,14 @@ import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
+import { listSmartReadings } from "@/lib/incidents/smartHistory";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "./copy";
 import { BackupEvidence, BackupState } from "./BackupEvidence";
+import { verdictText } from "./SmartReading";
 
 export default async function IncidentJournalPage() {
   const user = await pageUser();
@@ -20,11 +22,11 @@ export default async function IncidentJournalPage() {
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);
   const now = new Date();
-  const [active, recovered, coverage, filesystems, availability, backups] = await Promise.all([
+  const [active, recovered, coverage, filesystems, availability, backups, smart] = await Promise.all([
     listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
-    listAvailability(now), listBackupReadings(now),
+    listAvailability(now), listBackupReadings(now), listSmartReadings(now),
   ]);
-  const labels = new Map([...availability, ...backups].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
+  const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const sections = [
     { title: d.active, empty: d.noneActive, incidents: active },
     { title: d.recovered, empty: d.noneRecovered, incidents: recovered },
@@ -54,7 +56,7 @@ export default async function IncidentJournalPage() {
                     {incident.status === "active" && (
                       <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{incident.severity === "warn" ? d.warning : d.critical}</Badge>
                     )}
-                    {incident.status === "recovered" && <Badge tone="ok">{d.restored}</Badge>}
+                    {incident.status === "recovered" && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
                     {incident.mutedUntil && incident.mutedUntil > now && <Badge>{d.mutedUntil} · {time.format(incident.mutedUntil)}</Badge>}
                     {maintenanceWindow(process.env.HOMEPLACE_INCIDENT_MAINTENANCE, incident, now) && <Badge>{d.maintenance}</Badge>}
                   </Link>
@@ -64,6 +66,26 @@ export default async function IncidentJournalPage() {
           ) : <p className="px-4 py-3 text-sm text-muted">{empty}</p>}
         </Card>
       ))}
+      <Card as="section">
+        <CardHeader title={d.smartDisks} />
+        {smart.length ? (
+          <ul className="divide-y divide-line">
+            {smart.map(({ resourceId, reading, observedAt, stale }) => (
+              <li key={resourceId}>
+                <Link href={`/monitoring/incidents/smart/${encodeURIComponent(resourceId)}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                  <div className="min-w-0 break-words">
+                    <p className="font-medium">{reading.label} · {reading.node}</p>
+                    <time dateTime={observedAt.toISOString()} className="text-muted">{time.format(observedAt)}</time>
+                  </div>
+                  <Badge tone={stale ? "warn" : reading.verdict === "failed" ? "danger" : "neutral"}>
+                    {stale ? d.stale : `${d.smartVerdict} · ${verdictText(reading.verdict, d)}`}
+                  </Badge>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="px-4 py-3 text-sm text-muted">{d.noSmart}</p>}
+      </Card>
       <Card as="section">
         <CardHeader title={d.backups} />
         {backups.length ? (

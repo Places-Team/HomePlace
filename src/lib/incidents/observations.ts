@@ -2,6 +2,7 @@ import { z } from "zod";
 import { filesystemReadingSchema } from "./hostSources";
 import { availabilityReadingSchema } from "./availabilityPolicy";
 import { backupReadingSchema } from "./backupPolicy";
+import { smartFlagsSchema, smartReadingSchema } from "./smartPolicy";
 
 const resourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const cursor = z.string().regex(/^[A-Za-z0-9._:;=+-]{1,512}$/);
@@ -11,6 +12,7 @@ export const observationSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("disk.link-lost") }).strict(),
   z.object({ ...base, kind: z.literal("disk.link-recovered") }).strict(),
   z.object({ ...base, kind: z.literal("disk.smart"), verdict: z.enum(["passed", "failed", "unknown"]) }).strict(),
+  z.object({ ...base, kind: z.literal("disk.smart-reading"), reading: smartReadingSchema, flags: smartFlagsSchema, linkedResourceId: resourceId.nullable() }).strict(),
   z.object({ ...base, kind: z.literal("filesystem.sample"), reading: filesystemReadingSchema }).strict(),
   z.object({ ...base, kind: z.literal("availability.sample"), reading: availabilityReadingSchema }).strict(),
   z.object({ ...base, kind: z.literal("backup.sample"), reading: backupReadingSchema }).strict(),

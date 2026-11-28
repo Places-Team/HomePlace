@@ -1,6 +1,7 @@
 import "server-only";
 import { Agent, fetch as undiciFetch } from "undici";
 import { proxmoxConfig } from "./integrations";
+import { readSmartCounters, smartVerdict, stableDiskId } from "./incidents/smartPolicy";
 
 /**
  * Proxmox VE, read-only.
@@ -38,6 +39,7 @@ export type PveGuest = {
 
 export type PveDisk = {
   devpath: string;
+  stableId: string | null;
   model: string;
   size: number;
   /** PASSED | FAILED | UNKNOWN */
@@ -137,6 +139,8 @@ export async function disks(node: string): Promise<PveDisk[]> {
   if (!rows) return [];
   return rows.map((r) => ({
     devpath: String(r.devpath ?? ""),
+    stableId: stableDiskId(node, typeof r.wwn === "string" ? r.wwn : "") ??
+      stableDiskId(node, typeof r.serial === "string" ? r.serial : ""),
     model: String(r.model ?? ""),
     size: Number(r.size ?? 0),
     health: String(r.health ?? "UNKNOWN"),
@@ -146,50 +150,14 @@ export async function disks(node: string): Promise<PveDisk[]> {
   }));
 }
 
-/** The three SMART counters worth watching for a disk about to fail: */
-export type DiskSmartCounters = {
-  /** id 5 — sectors the drive gave up on and remapped. */
-  reallocated: number | null;
-  /** id 197 — sectors flagged unstable, awaiting reallocation. */
-  pending: number | null;
-  /** id 198 — sectors it could not read or remap. */
-  uncorrectable: number | null;
-  /** id 194/190 — current temperature in °C, null when the drive does not report one. */
-  temperature: number | null;
-};
+export type DiskSmartCounters = ReturnType<typeof readSmartCounters> & { reportedVerdict?: ReturnType<typeof smartVerdict> };
 
-/**
- * Read the failing-sector counters from one disk's full SMART report.
- *
- * ATA drives expose them as numbered attributes; NVMe uses a different format
- * with no such ids, so those come back null (the health verdict still applies).
- */
+/** Read ATA attributes or NVMe telemetry from the Proxmox SMART endpoint. */
 export async function diskSmart(node: string, devpath: string): Promise<DiskSmartCounters> {
-  const data = await pve<{ attributes?: Record<string, unknown>[] }>(
-    `/nodes/${encodeURIComponent(node)}/disks/smart?disk=${encodeURIComponent(devpath)}`
+  const data = await pve<{ attributes?: Record<string, unknown>[]; text?: string; health?: string }>(
+    `/nodes/${encodeURIComponent(node)}/disks/smart?disk=${encodeURIComponent(devpath)}`,
   );
-  const attrs = Array.isArray(data?.attributes) ? data!.attributes! : [];
-  const raw = (id: number): number | null => {
-    const a = attrs.find((x) => Number(x.id) === id);
-    if (!a) return null;
-    const v = Number(a.raw ?? a.value);
-    return Number.isFinite(v) ? v : null;
-  };
-  // Temperature's raw is often "40 (Min/Max 21/45)", so pull the leading
-  // integer rather than Number()-ing the whole string, and reject values
-  // outside a sane range (some drives pack min/max into the raw as a huge
-  // number). id 194 is the usual attribute, 190 the airflow-temp fallback.
-  const temperature = ((): number | null => {
-    for (const id of [194, 190]) {
-      const a = attrs.find((x) => Number(x.id) === id);
-      if (!a) continue;
-      const m = /-?\d+/.exec(String(a.raw ?? a.value ?? ""));
-      const t = m ? Number(m[0]) : NaN;
-      if (Number.isFinite(t) && t > 0 && t <= 120) return t;
-    }
-    return null;
-  })();
-  return { reallocated: raw(5), pending: raw(197), uncorrectable: raw(198), temperature };
+  return { ...readSmartCounters(data), reportedVerdict: data?.health === undefined ? undefined : smartVerdict(data.health) };
 }
 
 export async function storages(): Promise<PveStorage[]> {

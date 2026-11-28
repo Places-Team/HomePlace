@@ -101,3 +101,11 @@ Set `HOMEPLACE_INCIDENT_MAINTENANCE` to a JSON array of planned windows. Each wi
 The queue records opening, recovery and escalation. An active capacity warning escalates if available space is at most 5 GiB and usage reaches 95%, or inode usage reaches 99%. A failed PBS verification can escalate an existing backup risk. A pending opening can be replaced by a more recent escalation or recovery. Recovery and escalation use the same incident link.
 
 Quiet hours defer external delivery while the web bell remains available. Failed channels are retried with backoff, and transitions older than 24 hours expire. The web feed deduplicates by transition and recipient. A process crash or a lost transport acknowledgement can still duplicate an external notification on a channel without idempotency. A partly successful browser push batch is not retried as a whole to avoid re-alerting the successful recipients.
+
+## SMART history
+
+When monitoring and SMART checks are enabled, HomePlace reads the configured Proxmox integration hourly. The journal shows SMART verdict, reported sectors and interface counters, and the NVMe wear and error fields returned by the API. Proxmox does not normally expose the self-test log through this endpoint, so self-test status can be unknown even when the SMART verdict passed. The collector does not run disk tests.
+
+The collector uses the disk's WWN or serial with its Proxmox node to derive a stable ID. It stores the derived ID rather than the raw serial. A disk without an available hardware identifier remains visible in the existing Proxmox disk view. It cannot establish a stable journal baseline. Each new disk establishes its own baseline, so pre-existing remaps alone do not trigger an increase alert. Subsequent growth and known unsafe readings open or escalate a SMART incident. The journal sends those notifications through the incident queue. A stabilized SMART incident means the triggering readings stopped worsening or recovered. The earlier readings remain available.
+
+To show the same disk's latest SMART evidence in a SATA incident, copy its ID from the SMART history and map it to the journal reader's resource ID using `HOMEPLACE_SMART_RESOURCES`, for example `{"disk:0123456789abcdef01234567":"disk:vault"}`. A passing SMART verdict cannot close a SATA incident. The SATA evidence must report recovery separately.

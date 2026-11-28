@@ -13,5 +13,7 @@ export async function register() {
     startBackupCollector();
     const { startIncidentNotificationWorker } = await import("./lib/incidents/dispatch");
     startIncidentNotificationWorker();
+    const { startSmartCollector } = await import("./lib/smart");
+    startSmartCollector();
   }
 }

@@ -8,6 +8,10 @@ const en = {
   timeline: "Timeline", repeat: "Loss events", nextAction: "What to check",
   check: "Check the disk connection and power, look for repeat errors, and verify the latest backup.",
   smart: "Latest SMART observation", passed: "Passed", failed: "Failed",
+  smartDisks: "Disk SMART", noSmart: "No SMART readings", smartRisk: "SMART indicators worsened", smartSettled: "Indicators stabilized",
+  smartVerdict: "SMART verdict", smartTest: "Last self-test", smartHistory: "Reading history", smartResource: "Disk ID", smartLink: "Linked resource",
+  smartCheck: "Review the counter history, device connection and current backup before acting.",
+  smartMetrics: { reallocated: "Reallocated sectors", pending: "Pending sectors", uncorrectable: "Uncorrectable sectors", interfaceErrors: "Interface errors", mediaErrors: "NVMe media errors", errorLogEntries: "NVMe error log entries", temperature: "Temperature", wearPercent: "NVMe endurance used" },
   filesystems: "Filesystems", available: "Available", used: "Used", inodeUsed: "Inodes used", warning: "Warning",
   mountLost: "Expected mount unavailable", capacityLow: "Filesystem capacity low", mountMatched: "Mounted", mountMissing: "Mount missing",
   mountMismatch: "Wrong filesystem", backing: "Backing mount", possibleImpact: "Dependent services", startupRisk: "Services at risk on next start",
@@ -48,6 +52,10 @@ const ru: typeof en = {
   timeline: "Хронология", repeat: "Потери связи", nextAction: "Что проверить",
   check: "Проверьте подключение и питание диска, повторяемость ошибок и свежесть резервной копии.",
   smart: "Последнее наблюдение SMART", passed: "Пройден", failed: "Не пройден",
+  smartDisks: "SMART накопителей", noSmart: "Нет показаний SMART", smartRisk: "Ухудшились показатели SMART", smartSettled: "Показатели стабилизировались",
+  smartVerdict: "Вердикт SMART", smartTest: "Последний самотест", smartHistory: "История показаний", smartResource: "ID накопителя", smartLink: "Связанный ресурс",
+  smartCheck: "Проверьте динамику счётчиков, подключение накопителя и состояние резервной копии.",
+  smartMetrics: { reallocated: "Переназначенные секторы", pending: "Ожидают переназначения", uncorrectable: "Неисправимые секторы", interfaceErrors: "Ошибки интерфейса", mediaErrors: "Ошибки носителя NVMe", errorLogEntries: "Записи в журнале ошибок NVMe", temperature: "Температура", wearPercent: "Израсходован ресурс NVMe" },
   filesystems: "Файловые системы", available: "Свободно", used: "Занято", inodeUsed: "Занято inode", warning: "Предупреждение",
   mountLost: "Ожидаемый диск недоступен", capacityLow: "Мало места в файловой системе", mountMatched: "Смонтировано", mountMissing: "Диск не смонтирован",
   mountMismatch: "Смонтирован другой диск", backing: "Фактическая точка монтирования", possibleImpact: "Зависимые сервисы", startupRisk: "Риск при следующем запуске",
@@ -97,6 +105,7 @@ export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy
   if (kind === "availability.node") return copy.nodeOffline;
   if (kind === "availability.guest") return copy.guestStopped;
   if (kind === "backup.coverage") return copy.backupIssue;
+  if (kind === "disk.smart") return copy.smartRisk;
   return copy.loss;
 }
 

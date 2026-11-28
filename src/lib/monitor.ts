@@ -10,7 +10,6 @@ import { runDueSchedules } from "./schedules";
 import { startTelegramPolling } from "./telegramBot";
 import { sampleContainersToDb, pruneMetrics } from "./metricStore";
 import { prometheusConfig } from "./integrations";
-import { checkSmartDrift } from "./smart";
 import { probeInternet } from "./netmon";
 import { checkContainerUpdatesDue } from "./imageUpdates";
 import { checkTelegramBotsDue } from "./telegramHealth";
@@ -78,9 +77,6 @@ async function tick(): Promise<void> {
     }
     await processReminders();
     await runDueSchedules();
-    // Watch the disks' failing-sector counters for any worsening. Self-throttled
-    // to once an hour, so riding the tick costs nothing most of the time.
-    await checkSmartDrift().catch((e) => console.error("smart check failed:", e));
     // Internet latency/speed watch — self-throttled, and only runs at all when
     // an internet-monitor widget is on a board.
     await probeInternet().catch((e) => console.error("internet probe failed:", e));

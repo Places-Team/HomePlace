@@ -16,6 +16,9 @@ import { listBackupReadings } from "../src/lib/incidents/backups";
 import { dispatchIncidentTransitions } from "../src/lib/incidents/dispatch";
 import type { DeliveryResult, Notification } from "../src/lib/notify";
 import { notificationFeed } from "../src/lib/notifications";
+import { readSmartHistory, SMART_SOURCE } from "../src/lib/incidents/smartHistory";
+import { readSmartCounters, stableDiskId } from "../src/lib/incidents/smartPolicy";
+import { collectSmartReadings } from "../src/lib/smart";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -306,4 +309,75 @@ test("incident queue retries only failed channels and writes one authorized feed
   await dispatchIncidentTransitions(recovery, send);
   assert.equal(sendCalls[3].severity, "info");
   assert.equal(sendCalls[3].url, sendCalls[0].url);
+});
+
+test("SMART keeps its last known baseline through missing data and never recovers the SATA incident", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const kernel = "test-smart-kernel";
+  await prisma.monitorSource.createMany({ data: [{ id: kernel }, { id: SMART_SOURCE }] });
+  await ingestObservations(kernel, { previousCheckpoint: null, checkpoint: "loss", replay: true, observations: [loss] }, now);
+  const [link] = await listIncidents({ sourceId: kernel, state: "active" });
+  const id = stableDiskId("pve", "fixture-hardware")!;
+  const reading = { ...readSmartCounters(null), node: "pve", label: "Vault disk", verdict: "passed" as const, reallocated: 8, pending: 0 };
+  const flags = { reallocated: true, pending: true, uncorrectable: true, health: true };
+  const sample = (step: number, data: typeof reading | (Omit<typeof reading, "reallocated"> & { reallocated: null })) => {
+    const at = new Date(now.getTime() + step * 3_600_000);
+    return ingestObservations(SMART_SOURCE, {
+      previousCheckpoint: step === 1 ? null : String(step - 1), checkpoint: String(step), replay: false,
+      observations: [{ kind: "disk.smart-reading", resourceId: id, linkedResourceId: resourceId, eventId: `smart-${step}`, observedAt: at.toISOString(), reading: data, flags }],
+    }, at);
+  };
+  await sample(1, reading);
+  assert.equal((await listIncidents({ sourceId: SMART_SOURCE, state: "active" })).length, 0);
+  assert.equal((await readIncident(link.id))?.linkedSmart?.resourceId, id);
+  await sample(2, { ...reading, reallocated: null });
+  await sample(3, { ...reading, reallocated: 9 });
+  const [warning] = await listIncidents({ sourceId: SMART_SOURCE, state: "active" });
+  assert.equal(warning.kind, "disk.smart");
+  await sample(4, { ...reading, reallocated: 9, pending: 1 });
+  const [critical] = await listIncidents({ sourceId: SMART_SOURCE, state: "active" });
+  assert.equal(critical.id, warning.id);
+  assert.equal(critical.severity, "error");
+  await sample(5, { ...reading, reallocated: 9 });
+  assert.equal((await listIncidents({ sourceId: SMART_SOURCE, state: "recovered" }))[0].id, warning.id);
+  assert.equal((await readIncident(link.id))?.recoveredAt, null);
+  assert.deepEqual((await readSmartHistory(id))?.history.map(row => row.reading.reallocated), [9, 9, 9, null, 8]);
+});
+
+test("SMART collector reads scoped Proxmox endpoints and stores derived disk identity and raw counters", async (t) => {
+  const hardware = "fixture-serial-do-not-store";
+  const seen: string[] = [];
+  const stub = createServer((request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    seen.push(path);
+    response.setHeader("content-type", "application/json");
+    if (path.endsWith("/nodes")) return response.end(JSON.stringify({ data: [{ node: "fixture-pve" }] }));
+    if (path.endsWith("/disks/list")) return response.end(JSON.stringify({ data: [{ devpath: "/dev/sdb", model: "Test HDD", serial: hardware, health: "UNKNOWN" }] }));
+    if (path.endsWith("/disks/smart")) return response.end(JSON.stringify({ data: { health: "PASSED", attributes: [{ id: 5, raw: "8", value: 100 }, { id: 199, raw: "3" }] } }));
+    return response.writeHead(404).end("{}");
+  });
+  stub.listen(0, "127.0.0.1");
+  await once(stub, "listening");
+  const address = stub.address();
+  assert.ok(address && typeof address !== "string");
+  const env = { PROXMOX_URL: `http://127.0.0.1:${address.port}`, PROXMOX_TOKEN_ID: "fixture@pve!test", PROXMOX_TOKEN_SECRET: "fixture", PROXMOX_VERIFY_TLS: "false" };
+  for (const [key, value] of Object.entries(env)) {
+    const prior = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (prior === undefined) delete process.env[key]; else process.env[key] = prior; });
+  }
+  t.after(async () => {
+    stub.closeAllConnections();
+    await new Promise<void>((resolve, reject) => stub.close(error => error ? reject(error) : resolve()));
+    await prisma.$disconnect();
+  });
+  await collectSmartReadings();
+  const diskId = stableDiskId("fixture-pve", hardware)!;
+  const disk = await readSmartHistory(diskId);
+  assert.equal(disk?.reading.verdict, "passed");
+  assert.equal(disk?.reading.selfTest, "unknown");
+  assert.equal(disk?.reading.reallocated, 8);
+  assert.equal(disk?.reading.interfaceErrors, 3);
+  assert.equal(JSON.stringify(disk).includes(hardware), false);
+  assert.deepEqual(seen, ["/api2/json/nodes", "/api2/json/nodes/fixture-pve/disks/list", "/api2/json/nodes/fixture-pve/disks/smart"]);
 });

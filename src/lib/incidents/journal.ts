@@ -6,6 +6,7 @@ import { monitoringSourceIds } from "./sourceAuth";
 import { recordFilesystem } from "./filesystems";
 import { recordAvailability } from "./availability";
 import { recordBackup } from "./backups";
+import { recordSmartReading, SMART_SOURCE } from "./smartHistory";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
@@ -130,6 +131,7 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
         if (age < -30_000 || !(await recordAvailability(tx, sourceId, event, observedFacts, alertableIds.has(eventId)))) continue;
       }
       if (event.kind === "backup.sample" && (age < -30_000 || !(await recordBackup(tx, sourceId, event, observedFacts, alertableIds.has(eventId))))) continue;
+      if (event.kind === "disk.smart-reading" && (age < -30_000 || !(await recordSmartReading(tx, sourceId, event, observedFacts, alertableIds.has(eventId))))) continue;
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
       if (LINK_KINDS.includes(kind)) resources.add(resourceId);
@@ -178,8 +180,9 @@ export async function readIncident(id: string) {
   const where = { sourceId: row.sourceId, resourceId: row.resourceId };
   const timelineKind = row.kind.startsWith("filesystem.") ? "filesystem.sample"
     : row.kind.startsWith("availability.") ? "availability.sample"
-    : row.kind.startsWith("backup.") ? "backup.sample" : { notIn: ["filesystem.sample", "availability.sample", "backup.sample"] };
-  const [recent, currentSmart, openingObservation] = await Promise.all([
+    : row.kind.startsWith("backup.") ? "backup.sample"
+    : row.kind === "disk.smart" ? "disk.smart-reading" : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading"] };
+  const [recent, legacySmart, linkedSmart, openingObservation] = await Promise.all([
     prisma.monitorObservation.findMany({
       where: {
         ...where, observedAt: { gte: row.startedAt, lte: row.lastObservedAt }, eventId: { not: row.openingEventId },
@@ -190,9 +193,14 @@ export async function readIncident(id: string) {
     prisma.monitorObservation.findFirst({
       where: { ...where, kind: "disk.smart" }, orderBy: [{ observedAt: "desc" }, { eventId: "desc" }],
     }),
+    row.kind.startsWith("disk.") ? prisma.monitoredDiskSmart.findFirst({
+      where: { sourceId: SMART_SOURCE, OR: [{ resourceId: row.resourceId }, { linkedResourceId: row.resourceId }] },
+      orderBy: { observedAt: "desc" }, select: { observedAt: true, resourceId: true, facts: true },
+    }) : null,
     prisma.monitorObservation.findUnique({ where: { sourceId_eventId: { sourceId: row.sourceId, eventId: row.openingEventId } } }),
   ]);
   const timeline = recent.reverse();
   if (openingObservation) timeline.unshift(openingObservation);
-  return { ...summarize(row), timeline, currentSmart, openingObservation };
+  const currentSmart = linkedSmart && (!legacySmart || linkedSmart.observedAt >= legacySmart.observedAt) ? linkedSmart : legacySmart;
+  return { ...summarize(row), timeline, currentSmart, linkedSmart, openingObservation };
 }

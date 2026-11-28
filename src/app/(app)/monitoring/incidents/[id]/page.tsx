@@ -6,11 +6,13 @@ import { readIncident } from "@/lib/incidents/journal";
 import { decodeFilesystemReading } from "@/lib/incidents/filesystems";
 import { decodeAvailability } from "@/lib/incidents/availability";
 import { decodeBackup } from "@/lib/incidents/backups";
+import { decodeSmartReading } from "@/lib/incidents/smartHistory";
 import { evaluateFilesystem } from "@/lib/incidents/hostSources";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "../copy";
 import { BackupEvidence } from "../BackupEvidence";
+import { SmartMetrics, verdictText } from "../SmartReading";
 import { markIncidentSeen, muteIncident } from "@/actions/incidents";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 
@@ -27,7 +29,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const openingReading = incident.openingObservation?.kind === "filesystem.sample" ? decodeFilesystemReading(incident.openingObservation.facts) : null;
   const openingAvailability = incident.openingObservation?.kind === "availability.sample" ? decodeAvailability(incident.openingObservation.facts) : null;
   const openingBackup = incident.openingObservation?.kind === "backup.sample" ? decodeBackup(incident.openingObservation.facts) : null;
-  const nextAction = openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
+  const openingSmart = incident.openingObservation?.kind === "disk.smart-reading" ? decodeSmartReading(incident.openingObservation.facts) : null;
+  const nextAction = openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
     [d.source, incident.sourceId], [d.severity, incident.severity === "warn" ? d.warning : d.critical], [d.impact, d.unknown],
@@ -44,8 +47,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? incident.resourceId}</h1>
-          <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? incident.resourceId}</h1>
+          <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>
         </div>
       </header>
       <div className="flex flex-wrap items-center gap-3">
@@ -81,7 +84,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
         <ol className="divide-y divide-line">
           {incident.timeline.map(event => (
             <li key={event.eventId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
-              <span>{eventLabel(event, d)}</span>
+              {event.kind === "disk.smart-reading" ? <SmartTimelineReading facts={event.facts} copy={d} /> : <span>{eventLabel(event, d)}</span>}
               <time dateTime={event.observedAt.toISOString()} className="text-muted">{time.format(event.observedAt)}</time>
             </li>
           ))}
@@ -89,6 +92,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
         {incident.currentSmart && (
           <p className="border-t border-line px-4 py-3 text-sm text-muted">
             {d.smart} · {verdict === "passed" ? d.passed : verdict === "failed" ? d.failed : d.unknown} · {time.format(incident.currentSmart.observedAt)}
+            {incident.linkedSmart && <> · <Link className="text-accent hover:underline" href={`/monitoring/incidents/smart/${encodeURIComponent(incident.linkedSmart.resourceId)}`}>{d.smartHistory}</Link></>}
           </p>
         )}
       </Card>
@@ -98,6 +102,11 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       </Card>
     </div>
   );
+}
+
+function SmartTimelineReading({ facts, copy }: { facts: string; copy: ReturnType<typeof incidentCopy> }) {
+  const reading = decodeSmartReading(facts);
+  return reading ? <div className="w-full space-y-2"><p>{copy.smartVerdict} · {verdictText(reading.verdict, copy)}</p><SmartMetrics reading={reading} copy={copy} /></div> : <span>{copy.missing}</span>;
 }
 
 function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typeof incidentCopy>) {

@@ -705,6 +705,20 @@ model MonitorSource {
   filesystems    MonitoredFilesystem[]
   availability   MonitoredAvailability[]
   backups        MonitoredBackup[]
+  smart          MonitoredDiskSmart[]
+}
+
+model MonitoredDiskSmart {
+  sourceId         String
+  source           MonitorSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  resourceId       String
+  linkedResourceId String?
+  observedAt       DateTime
+  facts            String
+  baseline         String
+
+  @@id([sourceId, resourceId])
+  @@index([sourceId, linkedResourceId])
 }
 
 model MonitoredBackup {

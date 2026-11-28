@@ -9,7 +9,8 @@ import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
-import { evaluateBackup } from "@/lib/incidents/backupPolicy";
+import { backupSetupStatus, evaluateBackup } from "@/lib/incidents/backupPolicy";
+import { pbsConfig } from "@/lib/services";
 import { dockerIncidentLabels, DOCKER_SOURCE } from "@/lib/incidents/dockerJournal";
 import { httpIncidentLabels, HTTP_SOURCE } from "@/lib/incidents/httpJournal";
 import { mediaIncidentLabels, MEDIA_QUEUE_SOURCE, MEDIA_QUEUE_STALE_MS } from "@/lib/incidents/mediaQueue";
@@ -35,9 +36,9 @@ export async function IncidentJournal({ locale }: { locale: string }) {
   const d = incidentCopy(locale);
   const time = incidentTimeFormat(locale);
   const now = new Date();
-  const [active, recovered, coverage, filesystems, availability, backups, smart] = await Promise.all([
+  const [active, recovered, coverage, filesystems, availability, backups, smart, pbs] = await Promise.all([
     listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
-    listAvailability(now), listBackupReadings(now), listSmartReadings(now),
+    listAvailability(now), listBackupReadings(now), listSmartReadings(now), pbsConfig().catch(() => null),
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const incidents = [...active, ...recovered];
@@ -52,9 +53,10 @@ export async function IncidentJournal({ locale }: { locale: string }) {
     stale || evaluateBackup(reading) !== "ok" || reading.failureDomain !== "independent" || !reading.restoreTest
   ).length;
   const staleSourceCount = coverage.filter(source => source.stale).length;
+  const backupSetup = backupSetupStatus(!!pbs?.tokenSecret, process.env.HOMEPLACE_PBS_BACKUPS, backups.map(row => row.resourceId));
   const risks = [
     ...(forecastCount ? [{ id: "filesystems", label: d.capacityOutlook, count: forecastCount }] : []),
-    ...(backupRiskCount ? [{ id: "backups", label: d.backupIssue, count: backupRiskCount }] : []),
+    ...(backupSetup || backupRiskCount ? [{ id: "backups", label: backupSetup ? d.backupSetup[backupSetup] : d.backupIssue, count: backupRiskCount }] : []),
     ...(staleSourceCount || !coverage.length ? [{ id: "coverage", label: coverage.length ? d.sourceWarning : d.noSource, count: staleSourceCount }] : []),
   ];
   const orderedActive = [...active.filter(row => row.severity !== "warn"), ...active.filter(row => row.severity === "warn")];
@@ -167,6 +169,12 @@ export async function IncidentJournal({ locale }: { locale: string }) {
           ) : <p className="px-4 py-3 text-sm text-muted">{d.noSmart}</p>}
         </ReadingGroup>
         <ReadingGroup id="backups" title={d.backups}>
+          {backupSetup && (
+            <div className="px-4 py-3 text-sm">
+              <p className="text-warn">{d.backupSetup[backupSetup]}</p>
+              {backupSetup === "no-source" && <Link href="/settings?section=services" className="inline-flex min-h-11 items-center text-accent hover:underline">{d.openBackupSettings}</Link>}
+            </div>
+          )}
           {backups.length ? (
             <div className="divide-y divide-line">
               {backups.map(({ sourceId, resourceId, observedAt, stale, reading }) => (
@@ -184,7 +192,7 @@ export async function IncidentJournal({ locale }: { locale: string }) {
                 </details>
               ))}
             </div>
-          ) : <p className="px-4 py-3 text-sm text-muted">{d.noBackups}</p>}
+          ) : !backupSetup && <p className="px-4 py-3 text-sm text-muted">{d.noBackups}</p>}
         </ReadingGroup>
         <ReadingGroup id="availability" title={d.availability}>
           {availability.length ? (

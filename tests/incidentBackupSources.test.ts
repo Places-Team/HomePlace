@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assessBackup, evaluateBackup, parseBackupExpectations, type BackupExpectation } from "../src/lib/incidents/backupPolicy";
+import { assessBackup, backupSetupStatus, evaluateBackup, parseBackupExpectations, type BackupExpectation } from "../src/lib/incidents/backupPolicy";
 import { pbsLastAttempt, pbsSnapshotEvidence } from "../src/lib/incidents/pbsEvidence";
 
 const now = new Date("2026-11-28T10:00:00Z");
@@ -14,6 +14,16 @@ const backup: BackupExpectation = {
     { id: "media", label: "Replaceable media", method: "excluded" },
   ],
 };
+
+test("backup setup distinguishes missing source, invalid expectations and samples still pending", () => {
+  const config = JSON.stringify([backup]);
+  assert.equal(backupSetupStatus(false, config, []), "no-source");
+  assert.equal(backupSetupStatus(true, "invalid", []), "invalid-expectations");
+  assert.equal(backupSetupStatus(true, "[]", []), "no-expectations");
+  assert.equal(backupSetupStatus(true, config, ["backup:unrelated"]), "awaiting-readings");
+  assert.equal(backupSetupStatus(true, config, ["backup:vm100"]), null);
+  assert.equal(backupSetupStatus(true, JSON.stringify([backup, { ...backup, id: "vm101" }]), ["backup:vm100"]), "awaiting-readings");
+});
 
 test("reports uncovered disks and missing database evidence alongside a fresh VM snapshot", () => {
   const reading = assessBackup(backup, {

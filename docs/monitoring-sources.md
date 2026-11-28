@@ -74,6 +74,8 @@ Prometheus samples `up` and its original scrape timestamp for the node exporter 
 
 ## PBS coverage
 
+Use a dedicated read-only PBS API token scoped to the monitored datastore or namespace. Keep the credential that creates and prunes snapshots with the backup job. The journal shows whether the connection or coverage rules are missing and whether any configured job is still waiting for its first reading.
+
 Configure the PBS integration in HomePlace settings. Set `HOMEPLACE_PBS_BACKUPS` to a JSON array of up to 20 expectations. Each entry identifies one datastore, optional namespace, backup type and group ID. Use a stable `id` for the same group across restarts. HomePlace reads PBS every ten minutes. The collector reads snapshots and optional task metadata without starting backups, verifying archives or restoring data.
 
 ```json

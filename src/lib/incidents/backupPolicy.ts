@@ -50,6 +50,15 @@ export function parseBackupExpectations(value: string) {
   catch { return jobs.safeParse(null); }
 }
 
+export function backupSetupStatus(sourceConfigured: boolean, config: string | undefined, resourceIds: readonly string[]) {
+  if (!sourceConfigured) return "no-source";
+  const parsed = parseBackupExpectations(config?.trim() || "[]");
+  if (!parsed.success) return "invalid-expectations";
+  if (!parsed.data.length) return "no-expectations";
+  const observed = new Set(resourceIds);
+  return parsed.data.some(job => !observed.has(`backup:${job.id}`)) ? "awaiting-readings" : null;
+}
+
 function age(at: string, now: Date) {
   const result = now.getTime() - Date.parse(at);
   return Number.isFinite(result) && result >= 0 ? result : null;

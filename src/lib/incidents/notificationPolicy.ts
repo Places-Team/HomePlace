@@ -66,6 +66,9 @@ const diskErrors = {
 export function incidentMessage(kind: string, locale: string, incidentKind: string) {
   const copy = locale === "ru" ? labels.ru : labels.en;
   if (kind === "restart") return { title: locale === "ru" ? "Обнаружен перезапуск" : "Restart detected", body: "Docker" };
+  if (kind === "observed" && incidentKind === "host.boot") {
+    return { title: locale === "ru" ? "Хост Linux перезагрузился" : "Linux host rebooted", body: copy.details };
+  }
   if (kind === "observed" && isDiskErrorEvent(incidentKind)) {
     return { title: diskErrors[locale === "ru" ? "ru" : "en"][incidentKind], body: copy.details };
   }

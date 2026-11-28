@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { isPointIncident, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
+import { isKernelPointIncident, isPointIncident, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
 import { recoverSourceHeartbeat, SOURCE_HEARTBEAT_KIND, SOURCE_STALE_MS } from "./sourceHeartbeat";
 import { recordFilesystem } from "./filesystems";
@@ -139,7 +139,7 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
       if (event.kind === "disk.smart-reading" && (age < -30_000 || !(await recordSmartReading(tx, sourceId, event, observedFacts, alertableIds.has(eventId))))) continue;
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
-      if (isPointIncident(kind)) {
+      if (isKernelPointIncident(kind)) {
         const incident = await tx.infrastructureIncident.create({ data: {
           sourceId, resourceId, kind, openingEventId: eventId, startedAt: observedAt, lastObservedAt: observedAt,
           // Use the historical bucket for point events. There is no recovery observation.

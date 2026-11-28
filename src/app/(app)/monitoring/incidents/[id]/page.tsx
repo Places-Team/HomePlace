@@ -1,3 +1,4 @@
+import { decodeHostBoot, HOST_BOOT_KIND } from "@/lib/incidents/hostBootEvidence";
 import { isDiskErrorEvent, isOomEvent } from "@/lib/incidents/observations";
 import { decodeSourceHeartbeat, SOURCE_HEARTBEAT_KIND } from "@/lib/incidents/sourceHeartbeat";
 import Link from "next/link";
@@ -51,15 +52,16 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
   const observed = incident.status === "observed";
+  const boot = incident.openingObservation?.kind === HOST_BOOT_KIND ? decodeHostBoot(incident.openingObservation.facts) : null;
   const heartbeat = incident.openingObservation?.kind === SOURCE_HEARTBEAT_KIND ? decodeSourceHeartbeat(incident.openingObservation.facts) : null;
   const nextAction = isOomEvent(incident.kind) ? incident.kind === "host.cgroup-oom" ? d.cgroupOomCheck : d.oomCheck
     : isDiskErrorEvent(incident.kind) ? d.diskErrorCheck
-    : heartbeat ? d.sourceSilenceCheck
+    : boot ? d.hostBootCheck : heartbeat ? d.sourceSilenceCheck
     : pressure ? pressureCheck : media ? d.mediaQueueCheck : http ? d.httpCheck : docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
     ...(heartbeat ? [[d.lastSuccess, time.format(heartbeat.lastSuccessAt)]] : []),
-    http ? [d.probeLocation, d.homeplaceServer] : [d.source, pressure ? "Prometheus" : media?.instance ?? docker?.host ?? incident.sourceId], ...(restart ? [] : [[d.severity, incident.severity === "warn" ? d.warning : d.critical]]), [d.impact, d.unknown],
+    http ? [d.probeLocation, d.homeplaceServer] : [d.source, pressure || boot ? "Prometheus" : media?.instance ?? docker?.host ?? incident.sourceId], ...(restart ? [] : [[d.severity, incident.severity === "warn" ? d.warning : d.critical]]), [d.impact, d.unknown],
     ...(observed ? [[d.last, time.format(incident.lastObservedAt)]] : [[d.started, time.format(incident.startedAt)], [d.last, time.format(incident.lastObservedAt)]]),
     ...(incident.recoveredAt && !restart && !observed ? [[d.restored, time.format(incident.recoveredAt)]] : []),
     ...(incident.occurrences > 1 ? [[d.repeat, incident.occurrences]] : []),
@@ -96,7 +98,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring?view=incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {pressure?.label ?? media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? (isOomEvent(incident.kind) ? incident.sourceId : incident.resourceId)}</h1>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {boot?.label ?? pressure?.label ?? media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? (isOomEvent(incident.kind) ? incident.sourceId : incident.resourceId)}</h1>
           {observed && <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{d.observed}</Badge>}
           {!observed && !restart && <Badge tone={incident.recoveredAt ? "ok" : media || pressure ? "warn" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : pressureStale ? pressureUnconfirmed : mediaStale ? d.mediaQueueUnconfirmed : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
         </div>
@@ -162,6 +164,7 @@ function SmartTimelineReading({ facts, copy }: { facts: string; copy: ReturnType
 }
 
 function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typeof incidentCopy>) {
+  if (event.kind === HOST_BOOT_KIND) return copy.hostBoot;
   if (event.kind === SOURCE_HEARTBEAT_KIND) {
     const reading = decodeSourceHeartbeat(event.facts);
     return !reading ? copy.missing : reading.status === "missing" ? copy.sourceSilence : copy.current;

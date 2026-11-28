@@ -3,6 +3,7 @@ import { filesystemReadingSchema } from "./hostSources";
 import { availabilityReadingSchema } from "./availabilityPolicy";
 import { backupReadingSchema } from "./backupPolicy";
 import { smartFlagsSchema, smartReadingSchema } from "./smartPolicy";
+import { HOST_BOOT_KIND } from "./hostBootEvidence";
 
 const resourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const cursor = z.string().regex(/^[A-Za-z0-9._:;=+-]{1,512}$/);
@@ -18,8 +19,12 @@ export function isDiskErrorEvent(kind: string): kind is typeof DISK_ERROR_KINDS[
   return DISK_ERROR_KINDS.some(candidate => candidate === kind);
 }
 
-export function isPointIncident(kind: string) {
+export function isKernelPointIncident(kind: string) {
   return isOomEvent(kind) || isDiskErrorEvent(kind);
+}
+
+export function isPointIncident(kind: string) {
+  return isKernelPointIncident(kind) || kind === HOST_BOOT_KIND;
 }
 
 export const observationSchema = z.discriminatedUnion("kind", [

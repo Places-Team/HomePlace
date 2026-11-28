@@ -4,6 +4,7 @@ import { prometheusAvailability } from "../prometheus";
 import { proxmoxAvailability } from "../proxmox";
 import { publishAvailability } from "./publishAvailability";
 import { collectHostPressure } from "./hostPressure";
+import { collectHostBoots } from "./hostBoots";
 import { monitoringSourceIds } from "./sourceAuth";
 import { checkSourceHeartbeats } from "./sourceHeartbeat";
 import { expectedGuests, prometheusReadings, proxmoxGuestReadings, proxmoxNodeReadings, type AvailabilityReading, type AvailabilitySample } from "./availabilityPolicy";
@@ -51,6 +52,7 @@ async function collectPrometheus() {
   const targets = result.status === "online" ? prometheusReadings(result.samples, now) : [];
   await publishAvailability(PROM_SOURCE, [integration("api:prometheus", "Prometheus", result.status), ...targets], now);
   if (targets.some(target => target.reading.status === "online")) {
+    await collectHostBoots(jobMatcher, now).catch(() => console.error("Prometheus host boot collection failed"));
     await collectHostPressure(jobMatcher, now).catch(() => console.error("Prometheus host pressure collection failed"));
   }
 }

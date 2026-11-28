@@ -14,6 +14,8 @@ const en = {
   oomCheck: "Review memory pressure and swap activity on this host around the event.",
   cgroupOomCheck: "Review the affected container or service and its memory limit.",
   observed: "Recorded",
+  hostBoot: "Linux host rebooted",
+  hostBootCheck: "Check the host journal for the reboot reason and confirm that expected services started.",
   diskErrorCheck: "Check the affected device, kernel messages, SMART readings, and the latest backup.",
   ioPressure: "Sustained disk I/O pressure", ioPressureWindow: "Full I/O stalls over 10 min",
   ioPressureCheck: "Review storage latency and disk activity on this host.",
@@ -101,6 +103,8 @@ const ru: typeof en = {
   oomCheck: "Проверьте нагрузку на память и активность swap на хосте в момент события.",
   cgroupOomCheck: "Проверьте затронутый контейнер или сервис и его лимит памяти.",
   observed: "Зафиксировано",
+  hostBoot: "Хост Linux перезагрузился",
+  hostBootCheck: "Проверьте причину перезагрузки в журнале хоста и убедитесь, что нужные сервисы запустились.",
   diskErrorCheck: "Проверьте накопитель, сообщения ядра, показания SMART и последнюю резервную копию.",
   ioPressure: "Устойчивые задержки дискового ввода-вывода", ioPressureWindow: "Полный простой из-за ввода-вывода за 10 мин",
   ioPressureCheck: "Проверьте задержку накопителей и нагрузку на диски этого хоста.",
@@ -185,6 +189,7 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (kind === "host.boot") return copy.hostBoot;
   if (kind === "host.swap-activity") return copy.swapActivity;
   if (kind === "source.heartbeat") return copy.sourceSilence;
   if (isDiskErrorEvent(kind)) return copy.events[kind];

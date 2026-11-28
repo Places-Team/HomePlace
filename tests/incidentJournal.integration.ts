@@ -29,11 +29,55 @@ import { saveArr } from "../src/lib/services";
 import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy";
 import type { SourceBatch } from "../src/lib/incidents/observations";
 import { checkSourceHeartbeats } from "../src/lib/incidents/sourceHeartbeat";
+import { collectHostBoots, HOST_BOOT_SOURCE } from "../src/lib/incidents/hostBoots";
 import { collectHostPressure } from "../src/lib/incidents/hostPressure";
 import { pressureSignals } from "../src/lib/incidents/hostPressurePolicy";
 import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
+
+test("host boot evidence ignores the baseline and stale samples and records a new boot once", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const start = Date.parse("2026-11-29T12:30:00Z");
+  let scrape = start;
+  let boot = start - 3_600_000;
+  const fixture = createServer((req, res) => {
+    const query = new URL(req.url ?? "/", "http://localhost").searchParams.get("query") ?? "";
+    const labels = { job: "node", instance: "fixture-boot:9100" };
+    const result = query.includes("node_boot_time_seconds") ? [
+      { metric: labels, value: [scrape / 1000, String(boot / 1000)] },
+      { metric: { ...labels, homeplace_signal: "scraped-at" }, value: [scrape / 1000, String(scrape / 1000)] },
+    ] : [];
+    res.end(JSON.stringify({ status: "success", data: { resultType: "vector", result } }));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(async () => { fixture.closeAllConnections(); fixture.close(); await savePrometheus(null); });
+  const address = fixture.address();
+  assert.ok(address && typeof address !== "string");
+  await savePrometheus({ url: `http://127.0.0.1:${address.port}` });
+  const collect = (now: number) => collectHostBoots('"node"', new Date(now));
+  const history = () => listIncidents({ sourceId: HOST_BOOT_SOURCE });
+  await collect(start);
+  scrape += 60_000;
+  boot += 5_000;
+  await collect(scrape);
+  assert.deepEqual(await history(), []);
+  boot = start + 90_000;
+  await collect(start + 480_000);
+  assert.deepEqual(await history(), []);
+  scrape = start + 120_000;
+  await collect(scrape);
+  await collect(scrape);
+  const rows = await history();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "observed");
+  assert.equal(rows[0].startedAt.getTime(), boot);
+  assert.equal(rows[0].recoveryEventId, null);
+  assert.equal((await readIncident(rows[0].id))?.timeline.length, 1);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: rows[0].id, deliveryState: "pending" } }), 1);
+  await prisma.incidentTransition.updateMany({ where: { incidentId: rows[0].id }, data: { deliveryState: "suppressed" } });
+});
 
 test("collector silence opens one warning and only an accepted batch closes it", async (t) => {
   t.after(() => prisma.$disconnect());

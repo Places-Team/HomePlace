@@ -4,6 +4,7 @@ import { hostPressureLabels } from "@/lib/incidents/hostPressure";
 import { pressureSignalForKind, pressureSignals, PRESSURE_STALE_MS } from "@/lib/incidents/hostPressurePolicy";
 import { markIncidentSeen } from "@/actions/incidents";
 import { isOomEvent } from "@/lib/incidents/observations";
+import { hostBootLabels, HOST_BOOT_SOURCE } from "@/lib/incidents/hostBoots";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, CardHeader } from "@/components/ui";
 import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
@@ -43,11 +44,12 @@ export async function IncidentJournal({ locale }: { locale: string }) {
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const incidents = [...active, ...recovered];
-  const [dockerLabels, httpLabels, mediaLabels, pressureLabels] = await Promise.all([
+  const [dockerLabels, httpLabels, mediaLabels, pressureLabels, bootLabels] = await Promise.all([
     dockerIncidentLabels(incidents.filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId)),
     httpIncidentLabels(incidents.filter(row => row.sourceId === HTTP_SOURCE).map(row => row.openingEventId)),
     mediaIncidentLabels(incidents.filter(row => row.sourceId === MEDIA_QUEUE_SOURCE).map(row => row.openingEventId)),
     hostPressureLabels(incidents.filter(row => pressureSignalForKind(row.kind)).map(row => row.openingEventId)),
+    hostBootLabels(incidents.filter(row => row.sourceId === HOST_BOOT_SOURCE).map(row => row.openingEventId)),
   ]);
   const forecastCount = filesystems.filter(row => row.forecast && row.forecast.expectedAt > now.getTime()).length;
   const backupRiskCount = backups.filter(({ reading, stale }) =>
@@ -69,7 +71,7 @@ export async function IncidentJournal({ locale }: { locale: string }) {
         {rows.map(incident => {
           const eventId = incident.openingEventId;
           const observed = incident.status === "observed";
-          const label = isOomEvent(incident.kind) ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId) ?? pressureLabels.get(eventId)
+          const label = isOomEvent(incident.kind) ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId) ?? pressureLabels.get(eventId) ?? bootLabels.get(eventId)
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
           const pressureStale = pressureSignalForKind(incident.kind) && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;

@@ -66,7 +66,7 @@ function targetKey(metric: Record<string, string>) {
   return JSON.stringify(Object.entries(metric).filter(([key]) => key !== "__name__" && key !== "homeplace_signal").sort(([a], [b]) => a.localeCompare(b)));
 }
 
-export function prometheusReadings(samples: readonly PrometheusReading[], now: Date): AvailabilitySample[] {
+export function prometheusTargetSamples(samples: readonly PrometheusReading[], now: Date) {
   const values = new Map<string, PrometheusReading>();
   const timestamps = new Map<string, number>();
   for (const sample of samples) {
@@ -77,11 +77,18 @@ export function prometheusReadings(samples: readonly PrometheusReading[], now: D
   return Array.from(values).flatMap(([key, sample]) => {
     const observedAt = timestamps.get(key);
     const name = safeName(sample.metric.instance, "");
-    if (observedAt === undefined || !Number.isFinite(observedAt) || !name || (sample.value !== 0 && sample.value !== 1)) return [];
+    if (observedAt === undefined || !Number.isFinite(observedAt) || !name) return [];
     const age = now.getTime() - observedAt;
     if (age < -30_000 || age >= AVAILABILITY_STALE_MS) return [];
-    return [{ resourceId: `exporter:${hash(key)}`, observedAt: new Date(observedAt).toISOString(), reading: {
-      target: "exporter", label: name, status: sample.value === 1 ? "online" : "scrape-failed",
+    return [{ resourceId: `exporter:${hash(key)}`, observedAt: new Date(observedAt), label: name, value: sample.value }];
+  });
+}
+
+export function prometheusReadings(samples: readonly PrometheusReading[], now: Date): AvailabilitySample[] {
+  return prometheusTargetSamples(samples, now).flatMap(({ resourceId, observedAt, label, value }) => {
+    if (value !== 0 && value !== 1) return [];
+    return [{ resourceId, observedAt: observedAt.toISOString(), reading: {
+      target: "exporter", label, status: value === 1 ? "online" : "scrape-failed",
     } }];
   });
 }

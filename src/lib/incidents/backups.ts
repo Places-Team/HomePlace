@@ -23,11 +23,12 @@ export async function recordBackup(tx: Prisma.TransactionClient, sourceId: strin
   const previous = await tx.monitoredBackup.findUnique({ where });
   if (previous && previous.observedAt >= observedAt) return false;
   const priorReading = previous && decodeBackup(previous.facts);
-  const retained = !event.reading.lastSnapshotAt && event.reading.snapshotState === "unknown" && priorReading?.lastSnapshotAt
-    ? JSON.stringify({ ...event.reading, lastSnapshotAt: priorReading.lastSnapshotAt }) : facts;
+  const reading = !event.reading.lastSnapshotAt && event.reading.snapshotState === "unknown" && priorReading?.lastSnapshotAt
+    ? { ...event.reading, lastSnapshotAt: priorReading.lastSnapshotAt } : event.reading;
+  const retained = reading === event.reading ? facts : JSON.stringify(reading);
   await tx.monitoredBackup.upsert({ where, create: { ...identity, observedAt, facts: retained }, update: { observedAt, facts: retained } });
   const changed = await updateSampleProblem(tx, {
-    scope: { ...identity, kind: "backup.coverage" }, state: evaluateBackup(event.reading), eventId: event.eventId,
+    scope: { ...identity, kind: "backup.coverage" }, state: evaluateBackup(reading), eventId: event.eventId,
     observedAt, alertable, severity: "warn",
   });
   return changed || previous?.facts !== retained;

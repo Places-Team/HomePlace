@@ -129,6 +129,8 @@ test("Prometheus host pressure signals recover independently on sustained low re
         values: values.map(([time]) => [time, mode === "all-low" ? "0.03" : "0.24"]) },
       { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "swap" },
         values: values.map(([time]) => [time, mode === "swap-low" ? "4" : "160"]) },
+      { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "write-latency", device: "sda" },
+        values: mode === "latency-idle" ? [] : values.map(([time]) => [time, mode === "latency-low" ? "0.012" : "0.063"]) },
     ];
     response.end(JSON.stringify({ status: "success", data: { resultType: "matrix", result } }));
   });
@@ -147,11 +149,14 @@ test("Prometheus host pressure signals recover independently on sustained low re
   assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_io_stalled_seconds_total/);
   assert.match(queryShape?.expression ?? "", /rate\(node_pressure_cpu_waiting_seconds_total/);
   assert.match(queryShape?.expression ?? "", /rate\(node_vmstat_pswpout/);
+  assert.match(queryShape?.expression ?? "", /node_disk_writes_completed_total[^\n]*>= 1/);
+  assert.match(queryShape?.expression ?? "", /and ignoring\(device\)/);
   const [incident] = await listIncidents({ sourceId: pressureSignals.memory.sourceId, state: "active" });
   const [io] = await listIncidents({ sourceId: pressureSignals.io.sourceId, state: "active" });
   const [cpu] = await listIncidents({ sourceId: pressureSignals.cpu.sourceId, state: "active" });
   const [swap] = await listIncidents({ sourceId: pressureSignals.swap.sourceId, state: "active" });
-  assert.ok(incident && io && cpu && swap);
+  const [writeLatency] = await listIncidents({ sourceId: pressureSignals["write-latency"].sourceId, state: "active" });
+  assert.ok(incident && io && cpu && swap && writeLatency);
   await collect(0);
   await collect(1);
   mode = "gap";
@@ -187,6 +192,14 @@ test("Prometheus host pressure signals recover independently on sustained low re
   const swapDetail = await readIncident(swap.id);
   assert.equal(swapDetail?.recoveredAt?.getTime(), at(9).getTime());
   assert.deepEqual(swapDetail?.timeline.map(row => JSON.parse(row.facts).minimum), [160, 4]);
+  mode = "latency-idle";
+  await collect(10);
+  assert.equal((await readIncident(writeLatency.id))?.recoveredAt, null);
+  mode = "latency-low";
+  await collect(11);
+  const latencyDetail = await readIncident(writeLatency.id);
+  assert.equal(latencyDetail?.recoveredAt?.getTime(), at(11).getTime());
+  assert.deepEqual(latencyDetail?.timeline.map(row => JSON.parse(row.facts).minimum), [0.063, 0.012]);
 });
 
 test("disk errors keep individual records and rate limit live alerts per device", async (t) => {

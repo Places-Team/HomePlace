@@ -21,6 +21,8 @@ const en = {
   ioPressureCheck: "Review storage latency and disk activity on this host.",
   cpuPressure: "Sustained CPU contention", cpuPressureWindow: "CPU wait over 10 min",
   cpuPressureCheck: "Check which processes or containers compete for CPU and review their CPU limits.",
+  diskWriteLatency: "Sustained disk write latency", diskWriteWindow: "Average write latency over 10 min",
+  diskWriteCheck: "Review write load and disk latency for this device.", diskWriteUnconfirmed: "Current write latency unconfirmed",
   swapActivity: "Sustained swap-out", swapActivityWindow: "Pages written to swap over 10 min",
   swapActivityCheck: "Check memory pressure and which processes are using the most RAM.",
   pagesPerSecond: "pages/s", swapUnconfirmed: "Current swap activity unconfirmed",
@@ -110,6 +112,8 @@ const ru: typeof en = {
   ioPressureCheck: "Проверьте задержку накопителей и нагрузку на диски этого хоста.",
   cpuPressure: "Устойчивое ожидание процессора", cpuPressureWindow: "Ожидание процессора за 10 мин",
   cpuPressureCheck: "Проверьте, какие процессы и контейнеры конкурируют за CPU, и проверьте их лимиты.",
+  diskWriteLatency: "Устойчивые задержки записи на диск", diskWriteWindow: "Средняя задержка записи за 10 мин",
+  diskWriteCheck: "Проверьте нагрузку записи и задержки этого устройства.", diskWriteUnconfirmed: "Текущая задержка записи не подтверждена",
   swapActivity: "Устойчивая выгрузка памяти в swap", swapActivityWindow: "Выгрузка страниц в swap за 10 мин",
   swapActivityCheck: "Проверьте давление на память и расход памяти по процессам.",
   pagesPerSecond: "стр./с", swapUnconfirmed: "Текущая активность swap не подтверждена",
@@ -190,6 +194,7 @@ export function incidentTimeFormat(locale: string) {
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
   if (kind === "host.boot") return copy.hostBoot;
+  if (kind === "disk.write-latency") return copy.diskWriteLatency;
   if (kind === "host.swap-activity") return copy.swapActivity;
   if (kind === "source.heartbeat") return copy.sourceSilence;
   if (isDiskErrorEvent(kind)) return copy.events[kind];

@@ -8,6 +8,21 @@ const series = (value: number) => ({
   points: Array.from({ length: 11 }, (_, index): [number, number] => [end - (10 - index) * 60_000, value]),
 });
 
+test("disk write latency keeps device identity and uses seconds per operation", () => {
+  const disk = (device: string, value: number) => {
+    const sample = series(value);
+    return { ...sample, metric: { ...sample.metric, homeplace_psi: "write-latency", device } };
+  };
+  const slow = assessHostPressure(disk("sda", 0.060), end);
+  assert.equal(slow?.state, "problem");
+  assert.equal(slow?.reading.minimum, 0.060);
+  assert.equal(slow?.reading.label, "dockerhub:9100 · sda");
+  assert.notEqual(slow?.resourceId, assessHostPressure(disk("sdb", 0.060), end)?.resourceId);
+  assert.equal(assessHostPressure(disk("sda", 0.019), end)?.state, "ok");
+  assert.equal(assessHostPressure(disk("sda", 0.040), end)?.state, "unknown");
+  assert.equal(assessHostPressure(disk("", 0.070), end), null);
+});
+
 test("only a complete ten-minute window confirms pressure or recovery", () => {
   assert.equal(assessHostPressure(series(0.08), end)?.state, "problem");
   assert.equal(assessHostPressure(series(0.002), end)?.state, "ok");

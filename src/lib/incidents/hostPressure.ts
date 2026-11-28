@@ -27,8 +27,21 @@ async function recordHostPressure(type: PressureType, samples: readonly HostPres
 }
 
 function pressureQuery(type: PressureType, jobMatcher: string) {
-  const metric = `${pressureSignals[type].metric}{job=~${jobMatcher}}`;
   const up = `up{job=~${jobMatcher}}`;
+  if (type === "write-latency") {
+    const labels = `{job=~${jobMatcher},device!="",device!~"^(loop|ram|fd|sr).*"}`;
+    const timeSpent = `${pressureSignals[type].metric}${labels}`;
+    const writes = `node_disk_writes_completed_total${labels}`;
+    const writeRate = `rate(${writes}[2m])`;
+    const latency = [
+      `(rate(${timeSpent}[2m]) / (${writeRate} >= 1))`,
+      `((time() - timestamp(${timeSpent})) < 90)`,
+      `((time() - timestamp(${writes})) < 90)`,
+    ].join(" and ");
+    const live = `(${up} == 1) and ((time() - timestamp(${up})) < 90)`;
+    return `label_replace((${latency}) and ignoring(device) (${live}), "${PRESSURE_SERIES_LABEL}", "${type}", "job", ".+")`;
+  }
+  const metric = `${pressureSignals[type].metric}{job=~${jobMatcher}}`;
   const fresh = [
     `rate(${metric}[2m])`, `(${up} == 1)`,
     `((time() - timestamp(${up})) < 90)`, `((time() - timestamp(${metric})) < 90)`,

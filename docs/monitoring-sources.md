@@ -36,6 +36,8 @@ The same range query includes `node_pressure_cpu_waiting_seconds_total`. CPU PSI
 
 The same query checks sustained swap-out using `rate(node_vmstat_pswpout[2m])` from node exporter's vmstat collector. A warning opens when all estimates in the ten-minute window reach 128 pages per second and recovers when all are at most 8 pages per second. The rate is shown in pages per second because Linux page size varies. Swap space already in use is a separate measurement.
 
+The same query also checks average write latency per block device using the rate of `node_disk_write_time_seconds_total` divided by the rate of `node_disk_writes_completed_total`. Both counters and the exporter must be fresh, and each evaluation needs at least one completed write per second. A ten-minute window at or above 50 ms per write opens a warning. A full window at or below 20 ms per write confirms recovery. Missing or idle readings leave recovery unconfirmed. Device names refer to the monitored kernel and may represent virtual disks or stacked storage.
+
 ### Linux host reboots
 
 HomePlace reads node exporter's `node_boot_time_seconds` for the configured jobs. The first valid scrape establishes a baseline. A new boot is recorded when its timestamp is newer than the previous accepted scrape for the same target. Old, repeated, and missing samples do not generate reboot events. Recent reboots generate a warning; older reboots discovered after a collection gap remain in Recent activity. A boot timestamp establishes that Linux restarted. The cause and service recovery need separate evidence.

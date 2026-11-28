@@ -15,7 +15,7 @@ import { decodeMediaQueueEvidence } from "@/lib/incidents/mediaQueuePolicy";
 import { MEDIA_QUEUE_STALE_MS } from "@/lib/incidents/mediaQueue";
 import { decodeSmartReading } from "@/lib/incidents/smartHistory";
 import { evaluateFilesystem } from "@/lib/incidents/hostSources";
-import { bytes, percent } from "@/lib/format";
+import { bytes, latency, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "../copy";
 import { BackupEvidence } from "../BackupEvidence";
@@ -45,11 +45,13 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const pressureSignal = pressureSignalForKind(incident.kind);
   const pressureCheck = pressureSignal === pressureSignals.cpu ? d.cpuPressureCheck
     : pressureSignal === pressureSignals.swap ? d.swapActivityCheck
+    : pressureSignal === pressureSignals["write-latency"] ? d.diskWriteCheck
     : pressureSignal === pressureSignals.io ? d.ioPressureCheck : d.pressureCheck;
   const pressure = pressureSignal && incident.openingObservation?.kind === pressureSignal.sampleKind
     ? decodeHostPressure(incident.openingObservation.facts) : null;
   const pressureStale = pressure && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
-  const pressureUnconfirmed = pressureSignal === pressureSignals.swap ? d.swapUnconfirmed : d.pressureUnconfirmed;
+  const pressureUnconfirmed = pressureSignal === pressureSignals.swap ? d.swapUnconfirmed
+    : pressureSignal === pressureSignals["write-latency"] ? d.diskWriteUnconfirmed : d.pressureUnconfirmed;
   const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
   const observed = incident.status === "observed";
@@ -171,6 +173,7 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
     return !reading ? copy.missing : reading.status === "missing" ? copy.sourceSilence : copy.current;
   }
   const pressureWindows: Record<string, string> = {
+    [pressureSignals["write-latency"].sampleKind]: copy.diskWriteWindow,
     [pressureSignals.swap.sampleKind]: copy.swapActivityWindow,
     [pressureSignals.cpu.sampleKind]: copy.cpuPressureWindow,
     [pressureSignals.io.sampleKind]: copy.ioPressureWindow,
@@ -180,6 +183,9 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
   if (pressureWindow) {
     const reading = decodeHostPressure(event.facts);
     if (!reading) return copy.missing;
+    if (event.kind === pressureSignals["write-latency"].sampleKind) {
+      return `${pressureWindow} · ${latency(reading.minimum * 1000)} – ${latency(reading.maximum * 1000)}`;
+    }
     if (event.kind === pressureSignals.swap.sampleKind) {
       return `${pressureWindow} · ${reading.minimum.toFixed(1)} – ${reading.maximum.toFixed(1)} ${copy.pagesPerSecond}`;
     }

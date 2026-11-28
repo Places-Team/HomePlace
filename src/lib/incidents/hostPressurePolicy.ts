@@ -19,6 +19,10 @@ export const pressureSignals = {
     kind: "host.swap-activity", sampleKind: "host.swap-activity-sample", sourceId: "internal:swap-activity",
     metric: "node_vmstat_pswpout", warning: 128, recovery: 8,
   },
+  "write-latency": {
+    kind: "disk.write-latency", sampleKind: "disk.write-latency-sample", sourceId: "internal:disk-write-latency",
+    metric: "node_disk_write_time_seconds_total", warning: 0.05, recovery: 0.02,
+  },
 } as const;
 export type PressureType = keyof typeof pressureSignals;
 export const pressureTypes = Object.keys(pressureSignals) as PressureType[];
@@ -31,7 +35,10 @@ export function pressureSignalForKind(kind: string) {
 const minute = 60_000;
 const rate = z.number().finite().nonnegative();
 const label = z.string().min(1).max(100).regex(/^[\p{L}\p{N} ._:[\]-]+$/u);
-const evidence = z.object({ label, minimum: rate, maximum: rate }).strict();
+const deviceName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+const evidence = z.object({
+  label: z.string().min(1).max(135).regex(/^[\p{L}\p{N} ._:[\]·-]+$/u), minimum: rate, maximum: rate,
+}).strict();
 export type HostPressure = NonNullable<ReturnType<typeof assessHostPressure>>;
 
 export function assessHostPressure(series: Series, end: number) {
@@ -39,8 +46,11 @@ export function assessHostPressure(series: Series, end: number) {
   if (!type) return null;
   const instance = label.safeParse(series.metric.instance);
   if (!instance.success || !series.metric.job || series.points.length !== PRESSURE_WINDOW_MINUTES + 1) return null;
+  const device = series.metric.device;
+  if (type === "write-latency" && (!device || !deviceName.test(device))) return null;
+  const displayLabel = type === "write-latency" ? `${instance.data} · ${device}` : instance.data;
   const start = end - PRESSURE_WINDOW_MINUTES * minute;
-  const maximumSample = type === "swap" ? Infinity : 1;
+  const maximumSample = type === "swap" || type === "write-latency" ? Infinity : 1;
   const values: number[] = [];
   for (const [index, [time, value]] of series.points.entries()) {
     if (time !== start + index * minute || !Number.isFinite(value) || value < 0 || value > maximumSample) return null;
@@ -53,7 +63,7 @@ export function assessHostPressure(series: Series, end: number) {
   const resourceId = `${type}:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
   const { warning, recovery } = pressureSignals[type];
   return {
-    type, resourceId, observedAt: new Date(end), reading: { label: instance.data, minimum, maximum },
+    type, resourceId, observedAt: new Date(end), reading: { label: displayLabel, minimum, maximum },
     state: minimum >= warning ? "problem" : maximum <= recovery ? "ok" : "unknown",
   } as const;
 }

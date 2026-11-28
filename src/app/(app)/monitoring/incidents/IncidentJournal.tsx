@@ -75,7 +75,8 @@ export async function IncidentJournal({ locale }: { locale: string }) {
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
           const pressureStale = pressureSignalForKind(incident.kind) && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
-          const pressureUnconfirmed = incident.kind === pressureSignals.swap.kind ? d.swapUnconfirmed : d.pressureUnconfirmed;
+          const pressureUnconfirmed = incident.kind === pressureSignals.swap.kind ? d.swapUnconfirmed
+            : incident.kind === pressureSignals["write-latency"].kind ? d.diskWriteUnconfirmed : d.pressureUnconfirmed;
           const warning = incident.severity === "warn";
           const restart = incident.kind === "docker.restart";
           const observedAt = incident.recoveredAt ?? incident.lastObservedAt;

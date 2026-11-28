@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { inspectMount, validateMounts } from "./read-linux-mounts.mjs";
 
 const BATCH_SIZE = 100;
 const CURSOR = /^[A-Za-z0-9._:;=+-]{1,512}$/;
@@ -60,6 +61,10 @@ async function loadState(path) {
 async function main([configPath]) {
   if (!configPath) throw new Error("Provide the path to a collector configuration file");
   const config = JSON.parse(await readFile(configPath, "utf8"));
+  const mounts = config.mounts ?? [];
+  validateMounts(mounts);
+  const readJournal = config.kernelJournal !== false;
+  if (!readJournal && !mounts.length) throw new Error("Configure a journal or at least one mount");
   if (typeof config.sourceId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(config.sourceId)) throw new Error("Invalid monitoring source ID");
   const url = new URL(`/api/monitoring/sources/${config.sourceId}/observations`, config.serverUrl);
   if (url.protocol !== "https:" || url.username || url.password) throw new Error("The monitoring endpoint requires HTTPS");
@@ -68,10 +73,20 @@ async function main([configPath]) {
   let state = await loadState(config.stateFile);
   if (!state.pending) {
     if (state.cursor !== null && (typeof state.cursor !== "string" || !CURSOR.test(state.cursor))) throw new Error("Invalid saved journal cursor");
-    let entries = readKernelEntries(state.cursor, BATCH_SIZE + (state.cursor ? 1 : 0));
-    const gap = state.cursor && entries[0]?.__CURSOR !== state.cursor;
-    if (gap) entries = readKernelEntries(null, BATCH_SIZE);
-    else if (state.cursor) entries.shift();
+    const capacity = BATCH_SIZE - mounts.length;
+    let entries = [];
+    let gap = false;
+    if (readJournal) {
+      entries = readKernelEntries(state.cursor, capacity + (state.cursor ? 1 : 0));
+      gap = state.cursor !== null && entries[0]?.__CURSOR !== state.cursor;
+      if (gap) entries = readKernelEntries(null, capacity);
+      else if (state.cursor) entries.shift();
+    }
+    const observations = entries.map(entry => kernelObservation(entry, config.resourceMap ?? {})).filter(Boolean);
+    for (const mount of mounts) {
+      const reading = await inspectMount(mount);
+      observations.push({ eventId: randomUUID(), resourceId: mount.resourceId, observedAt: new Date().toISOString(), kind: "filesystem.sample", reading });
+    }
     state = {
       ...state,
       pending: {
@@ -79,9 +94,9 @@ async function main([configPath]) {
         body: {
           previousCheckpoint: state.checkpoint,
           checkpoint: randomUUID(),
-          replay: !state.cursor || !!gap,
+          replay: readJournal && (!state.cursor || gap),
           ...(gap ? { gap: "cursor-expired" } : {}),
-          observations: entries.map(entry => kernelObservation(entry, config.resourceMap)).filter(Boolean),
+          observations,
         },
       },
     };

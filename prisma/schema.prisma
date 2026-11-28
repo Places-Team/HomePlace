@@ -702,6 +702,17 @@ model MonitorSource {
   lastSuccessAt  DateTime?
   observations   MonitorObservation[]
   incidents      InfrastructureIncident[]
+  filesystems    MonitoredFilesystem[]
+}
+
+model MonitoredFilesystem {
+  sourceId   String
+  source     MonitorSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  resourceId String
+  observedAt DateTime
+  facts      String
+
+  @@id([sourceId, resourceId])
 }
 
 model MonitorObservation {

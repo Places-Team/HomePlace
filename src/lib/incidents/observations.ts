@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { filesystemReadingSchema } from "./hostSources";
 
 const resourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const cursor = z.string().regex(/^[A-Za-z0-9._:;=+-]{1,512}$/);
@@ -8,6 +9,7 @@ export const observationSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("disk.link-lost") }).strict(),
   z.object({ ...base, kind: z.literal("disk.link-recovered") }).strict(),
   z.object({ ...base, kind: z.literal("disk.smart"), verdict: z.enum(["passed", "failed", "unknown"]) }).strict(),
+  z.object({ ...base, kind: z.literal("filesystem.sample"), reading: filesystemReadingSchema }).strict(),
   z.object({ ...base, kind: z.enum(["disk.controller-reset", "disk.read-error", "disk.write-error", "disk.filesystem-error", "disk.read-only"]) }).strict(),
 ]);
 

@@ -21,3 +21,31 @@ The reader requires Node.js 20.10 or later and `journalctl` with forward `--line
 Verify the mapping on the source host before enabling collection. Review it after hardware or enumeration changes. Add explicit resource mappings for device-name messages when needed. The reader posts up to 100 entries per invocation and resumes in order. If a response is lost, it retries the persisted batch with the same checkpoint. If retention removes the cursor, it records a gap and starts from the oldest retained entry. If local state is lost while HomePlace still has the checkpoint, restore local state or provision a new source identity. Historical replay preserves incident evidence and suppresses new alerts for those observations.
 
 This collector records SATA link, controller reset, read/write, and supported ext4 observations. A user-visible incident is currently projected for a SATA loss and recovery. Other evidence is retained for subsequent journal projections. A successful SMART test does not erase a recorded SATA outage.
+
+## Guest mounts and capacity
+
+Run a separate source in each guest whose mount and capacity state you want to track. Use `kernelJournal: false` for a mount-only source. This source needs read access to the mount table and the reported filesystem UUIDs. Configure its own token and state file. A filesystem observation describes the collector's mount namespace, so run it in the guest rather than inside the HomePlace container.
+
+```json
+{
+  "sourceId": "guest-filesystems",
+  "serverUrl": "https://homeplace.example",
+  "tokenFile": "/var/lib/homeplace-monitor/token",
+  "stateFile": "/var/lib/homeplace-monitor/state.json",
+  "kernelJournal": false,
+  "mounts": [
+    { "path": "/", "resourceId": "guest-root" },
+    {
+      "path": "/vault",
+      "resourceId": "guest-vault",
+      "uuid": "replace-with-filesystem-uuid",
+      "dependents": ["Nextcloud"],
+      "startupDependents": ["Docker"]
+    }
+  ]
+}
+```
+
+Non-root mounts require a filesystem UUID. Check the expected value with `findmnt --target /your/mount --output TARGET,UUID,FSROOT` while the correct disk is mounted. The default filesystem root is `/`. Set `fsroot` explicitly for a mount of a subdirectory or subvolume. An unexpected parent mount or UUID opens a mount incident. Unreadable identity or a mount changing during sampling yields an unknown result. Dependencies describe possible impact, with startup dependencies shown separately. The collector does not probe those services or track writes.
+
+Capacity reports usable bytes and available inodes for a verified mount. A byte warning requires at most 20 GiB available and at least 85% used by default. Override those thresholds per mount with `warnAvailableBytes` and `warnUsedPercent`. Inode usage of 95% or higher can raise its own capacity warning. The guest report excludes hypervisor pool allocation. Schedule the collector every one or two minutes for freshness, with no overlapping runs. The journal marks individual readings stale after five minutes.

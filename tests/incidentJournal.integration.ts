@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "../src/lib/db";
 import { CheckpointConflict, ingestObservations, journalCoverage, listIncidents, readIncident } from "../src/lib/incidents/journal";
 import { POST } from "../src/app/api/monitoring/sources/[id]/observations/route";
+import type { FilesystemReading } from "../src/lib/incidents/hostSources";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -39,6 +40,39 @@ test("commits evidence and checkpoints atomically", async (t) => {
   assert.equal(await prisma.monitorObservation.count(), 3);
   assert.equal((await prisma.monitorSource.findUniqueOrThrow({ where: { id: sourceId } })).checkpoint, "c2");
   assert.equal(await prisma.incidentTransition.count({ where: { deliveryState: "pending" } }), 0);
+});
+
+test("mount and capacity problems recover only on new evidence of the expected filesystem", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const id = "test-mounts";
+  await prisma.monitorSource.create({ data: { id } });
+  const confirmed: FilesystemReading = {
+    path: "/vault", backingMount: "/vault", mountState: "matched", totalBytes: 100,
+    availableBytes: 60, totalInodes: 100, availableInodes: 40, warnAvailableBytes: 30,
+    warnUsedPercent: 85, dependents: ["Nextcloud"], startupDependents: ["Docker"],
+  };
+  const missing: FilesystemReading = { ...confirmed, backingMount: "/", mountState: "missing", totalBytes: null,
+    availableBytes: null, totalInodes: null, availableInodes: null };
+  const send = (checkpoint: number, second: number, reading: FilesystemReading) => {
+    const at = new Date(now.getTime() + second * 1000);
+    return ingestObservations(id, {
+      checkpoint: String(checkpoint), previousCheckpoint: checkpoint === 1 ? null : String(checkpoint - 1), replay: false,
+      observations: [{ kind: "filesystem.sample", resourceId: "vault", eventId: `sample-${checkpoint}`, observedAt: at.toISOString(), reading }],
+    }, new Date(now.getTime() + checkpoint * 1000));
+  };
+  await send(1, 0, missing);
+  await send(2, 1, { ...missing, mountState: "unknown", backingMount: null });
+  await send(3, -1, confirmed);
+  const [stillMissing] = await listIncidents({ sourceId: id, state: "active" });
+  assert.equal(stillMissing.kind, "filesystem.mount");
+  assert.equal(stillMissing.impact, "unknown");
+  await send(4, 2, { ...confirmed, availableBytes: 10 });
+  const [recovered] = await listIncidents({ sourceId: id, state: "recovered" });
+  assert.equal(recovered.id, stillMissing.id);
+  const [lowSpace] = await listIncidents({ sourceId: id, state: "active" });
+  assert.equal(lowSpace.kind, "filesystem.capacity");
+  await send(5, 3, confirmed);
+  assert.equal((await listIncidents({ sourceId: id, state: "active" })).length, 0);
 });
 
 test("source route authenticates before ingesting and records a retained-journal gap once", async (t) => {

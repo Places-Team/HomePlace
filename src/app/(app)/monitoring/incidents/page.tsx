@@ -4,17 +4,20 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, CardHeader } from "@/components/ui";
 import { canEdit } from "@/lib/auth";
 import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
+import { listFilesystemReadings } from "@/lib/incidents/filesystems";
+import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
-import { incidentCopy, incidentTimeFormat } from "./copy";
+import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "./copy";
 
 export default async function IncidentJournalPage() {
   const user = await pageUser();
   if (!canEdit(user)) notFound();
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);
-  const [active, recovered, coverage] = await Promise.all([
-    listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(new Date()),
+  const now = new Date();
+  const [active, recovered, coverage, filesystems] = await Promise.all([
+    listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
   ]);
   const sections = [
     { title: d.active, empty: d.noneActive, incidents: active },
@@ -36,11 +39,13 @@ export default async function IncidentJournalPage() {
                 <li key={incident.id}>
                   <Link href={`/monitoring/incidents/${incident.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="min-w-0">
-                      <div className="break-words text-sm font-medium">{d.loss} · {incident.resourceId}</div>
+                      <div className="break-words text-sm font-medium">{incidentTitle(incident.kind, d)} · {incident.resourceId}</div>
                       <time dateTime={incident.lastObservedAt.toISOString()} className="text-sm text-muted">{time.format(incident.lastObservedAt)}</time>
                     </div>
                     {incident.status === "recurring" && <Badge tone="warn">{d.recurring} · {incident.occurrences}</Badge>}
-                    {incident.status === "active" && <Badge tone="danger">{d.critical}</Badge>}
+                    {incident.status === "active" && (
+                      <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{incident.severity === "warn" ? d.warning : d.critical}</Badge>
+                    )}
                     {incident.status === "recovered" && <Badge tone="ok">{d.restored}</Badge>}
                   </Link>
                 </li>
@@ -49,6 +54,33 @@ export default async function IncidentJournalPage() {
           ) : <p className="px-4 py-3 text-sm text-muted">{empty}</p>}
         </Card>
       ))}
+      {filesystems.length > 0 && (
+        <Card as="section">
+          <CardHeader title={d.filesystems} />
+          <ul className="divide-y divide-line">
+            {filesystems.map(({ sourceId, resourceId, observedAt, reading, stale, capacity, usedPercent, inodeUsedPercent }) => (
+              <li key={`${sourceId}:${resourceId}`} className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2 px-4 py-3 text-sm">
+                <div className="min-w-0 break-words">
+                  <p className="font-medium">{reading.path} · {sourceId}</p>
+                  <time dateTime={observedAt.toISOString()} className="text-muted">{time.format(observedAt)}</time>
+                  {reading.backingMount && reading.backingMount !== reading.path && (
+                    <p className="text-muted">{d.backing} · {reading.backingMount}</p>
+                  )}
+                </div>
+                <div className="min-w-0 text-muted">
+                  {reading.availableBytes !== null && reading.totalBytes !== null ? (
+                    <p>{d.available} {bytes(reading.availableBytes)} / {bytes(reading.totalBytes)}{usedPercent !== null && ` · ${d.used} ${percent(usedPercent)}`}</p>
+                  ) : <p>{d.available} · {d.missing}</p>}
+                  {inodeUsedPercent !== null && <p>{d.inodeUsed} · {percent(inodeUsedPercent)}</p>}
+                </div>
+                <Badge tone={stale || capacity === "low" || reading.mountState !== "matched" ? "warn" : "ok"}>
+                  {stale ? d.stale : capacity === "low" ? d.warning : mountStateLabel(reading.mountState, d)}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <Card as="section">
         <CardHeader title={d.coverage} />
         {coverage.length ? (

@@ -7,6 +7,7 @@ import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
+import { dockerIncidentLabels, DOCKER_SOURCE } from "@/lib/incidents/dockerJournal";
 import { listSmartReadings } from "@/lib/incidents/smartHistory";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
@@ -27,9 +28,14 @@ export default async function IncidentJournalPage() {
     listAvailability(now), listBackupReadings(now), listSmartReadings(now),
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
+  const dockerLabels = await dockerIncidentLabels(
+    [...active, ...recovered].filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId),
+  );
+  const restarts = recovered.filter(row => row.kind === "docker.restart");
   const sections = [
     { title: d.active, empty: d.noneActive, incidents: active },
-    { title: d.recovered, empty: d.noneRecovered, incidents: recovered },
+    { title: d.recovered, empty: d.noneRecovered, incidents: recovered.filter(row => row.kind !== "docker.restart") },
+    ...(restarts.length ? [{ title: d.dockerRestarts, empty: "", incidents: restarts }] : []),
   ];
   return (
     <div className="space-y-4">
@@ -48,7 +54,7 @@ export default async function IncidentJournalPage() {
                   <Link href={`/monitoring/incidents/${incident.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="min-w-0">
                       <div className="break-words text-sm font-medium">
-                        {incidentTitle(incident.kind, d)} · {labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
+                        {incidentTitle(incident.kind, d)} · {dockerLabels.get(incident.openingEventId) ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
                       </div>
                       <time dateTime={incident.lastObservedAt.toISOString()} className="text-sm text-muted">{time.format(incident.lastObservedAt)}</time>
                     </div>
@@ -56,7 +62,7 @@ export default async function IncidentJournalPage() {
                     {incident.status === "active" && (
                       <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{incident.severity === "warn" ? d.warning : d.critical}</Badge>
                     )}
-                    {incident.status === "recovered" && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
+                    {incident.status === "recovered" && incident.kind !== "docker.restart" && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
                     {incident.mutedUntil && incident.mutedUntil > now && <Badge>{d.mutedUntil} · {time.format(incident.mutedUntil)}</Badge>}
                     {maintenanceWindow(process.env.HOMEPLACE_INCIDENT_MAINTENANCE, incident, now) && <Badge>{d.maintenance}</Badge>}
                   </Link>

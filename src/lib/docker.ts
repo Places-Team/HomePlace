@@ -82,7 +82,7 @@ const CONTAINER_LIST_STALE_MS = 2 * 60 * 1000;
  *   homeplace.title, homeplace.icon, homeplace.group, homeplace.url,
  *   homeplace.hide = "true"
  */
-export async function listContainers(hostKey?: string): Promise<Container[]> {
+export async function listContainers(hostKey?: string, { allowCached = true } = {}): Promise<Container[]> {
   const hosts = (await resolvedDockerHosts()).filter((h) => !hostKey || h.key === hostKey);
   const results = await Promise.allSettled(
     hosts.map(async (host) => {
@@ -107,7 +107,7 @@ export async function listContainers(hostKey?: string): Promise<Container[]> {
       // Keep a transient timeout from making every container disappear. The
       // fallback expires quickly so a real outage remains visible.
       const cached = containerListCache.get(host.key);
-      if (cached && Date.now() - cached.at <= CONTAINER_LIST_STALE_MS) {
+      if (allowCached && cached && Date.now() - cached.at <= CONTAINER_LIST_STALE_MS) {
         console.warn(`container listing temporarily failed for ${host.key}; using recent data`, lastError);
         return cached.containers;
       }

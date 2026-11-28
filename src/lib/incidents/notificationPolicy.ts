@@ -28,7 +28,7 @@ export function incidentDeliveryDecision(transition: {
   if (now.getTime() - observedAt.getTime() > 24 * 60 * 60_000) return "expired";
   if ((incident.mutedUntil && incident.mutedUntil > observedAt) ||
       maintenanceWindow(schedule, incident, observedAt) || maintenanceWindow(schedule, incident, now) ||
-      (incident.recoveredAt && kind !== "recovered")) return "suppressed";
+      (incident.recoveredAt && kind !== "recovered" && kind !== "restart")) return "suppressed";
   return "deliver";
 }
 
@@ -47,7 +47,8 @@ const labels = {
 
 export function incidentMessage(kind: string, locale: string, incidentKind: string) {
   const copy = locale === "ru" ? labels.ru : labels.en;
-  const topics: Record<string, string> = { "disk.link": copy.disk, "disk.smart": "SMART", "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup };
+  if (kind === "restart") return { title: locale === "ru" ? "Обнаружен перезапуск" : "Restart detected", body: "Docker" };
+  const topics: Record<string, string> = { "disk.link": copy.disk, "disk.smart": "SMART", "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup, "docker.container": "Docker" };
   const body = topics[incidentKind] ?? (incidentKind.startsWith("availability.") ? copy.availability : copy.details);
   return { title: kind === "worsened" ? copy.worsened : kind === "recovered" ? copy.recovered : copy.opened, body };
 }

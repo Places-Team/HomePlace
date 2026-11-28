@@ -195,7 +195,7 @@ export type DeliveryResult = {
   quiet: boolean;
   /** The policy withheld this kind of event from notifications. */
   suppressed: boolean;
-  retryChannels?: ("push" | "link" | "telegram")[];
+  retryChannels?: NonNullable<Notification["channels"]>;
 };
 
 export async function notifyPolicy(): Promise<NotifyPolicy> {
@@ -248,7 +248,7 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
 
   if (channel("telegram") && telegram?.enabled && !message.skipTelegram) {
     let destination = "";
-    if (message.type === "incident" && targetUrl) {
+    if (targetUrl.startsWith("/monitoring/incidents/")) {
       try { destination = `\n${escapeHtml(new URL(targetUrl, appUrl()).href)}`; } catch { /* Invalid app URL. */ }
     }
     jobs.push(
@@ -266,8 +266,9 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
       sendNtfy(ntfy, message)
         .then((ok) => {
           result.ntfy = ok;
+          if (!ok) retryChannels.push("ntfy");
         })
-        .catch(() => {})
+        .catch(() => { retryChannels.push("ntfy"); })
     );
   }
 
@@ -276,8 +277,9 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
       sendWebhook(webhook, message)
         .then((ok) => {
           result.webhook = ok;
+          if (!ok) retryChannels.push("webhook");
         })
-        .catch(() => {})
+        .catch(() => { retryChannels.push("webhook"); })
     );
   }
 
@@ -286,8 +288,9 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
       sendEmail(email, message)
         .then((ok) => {
           result.email = ok;
+          if (!ok) retryChannels.push("email");
         })
-        .catch(() => {})
+        .catch(() => { retryChannels.push("email"); })
     );
   }
 

@@ -15,5 +15,7 @@ export async function register() {
     startIncidentNotificationWorker();
     const { startSmartCollector } = await import("./lib/smart");
     startSmartCollector();
+    const { startContainerHealthCollector } = await import("./lib/containerHealth");
+    startContainerHealthCollector();
   }
 }

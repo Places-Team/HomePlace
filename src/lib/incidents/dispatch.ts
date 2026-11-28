@@ -6,13 +6,16 @@ import { notify } from "../notify";
 import { incidentDeliveryDecision, incidentMessage, nextDeliveryAttempt } from "./notificationPolicy";
 
 const DEFAULT_CHANNELS = ["push", "link", "telegram"] as const;
-type IncidentChannel = typeof DEFAULT_CHANNELS[number];
+const DOCKER_CHANNELS = [...DEFAULT_CHANNELS, "ntfy", "webhook", "email"] as const;
+type IncidentChannel = typeof DOCKER_CHANNELS[number];
 let timer: ReturnType<typeof setInterval> | undefined;
 let running = false;
 
-function remainingChannels(value: string | null): IncidentChannel[] {
-  if (value === null) return [...DEFAULT_CHANNELS];
-  return DEFAULT_CHANNELS.filter(channel => value.split(",").includes(channel));
+function remainingChannels(value: string | null, docker: boolean): IncidentChannel[] {
+  const channels = docker ? DOCKER_CHANNELS : DEFAULT_CHANNELS;
+  if (value === null) return [...channels];
+  const pending = new Set(value.split(","));
+  return channels.filter(channel => pending.has(channel));
 }
 
 export async function dispatchIncidentTransitions(now: Date, send = notify) {
@@ -41,7 +44,8 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
       continue;
     }
 
-    let channels = remainingChannels(transition.channelsLeft);
+    const docker = incident.kind.startsWith("docker.");
+    let channels = remainingChannels(transition.channelsLeft, docker);
     let quiet = false;
     try {
       const recipients = await prisma.user.findMany({ where: { disabled: false, role: { in: ["owner", "admin"] } }, select: { id: true, locale: true } });
@@ -49,7 +53,7 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
         await finish("suppressed");
         continue;
       }
-      const severity = kind === "recovered" ? "info" : incident.severity === "error" ? "error" : "warn";
+      const severity = kind === "recovered" || kind === "restart" ? "info" : incident.severity === "error" ? "error" : "warn";
       const identity = JSON.stringify([incidentId, eventId, kind]);
       const link = `/monitoring/incidents/${encodeURIComponent(incidentId)}`;
       // Only generic copy is persisted in the feed. The linked page enforces the current role.
@@ -62,7 +66,7 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
       }));
       const message = incidentMessage(kind, settings.defaultLocale(), incident.kind);
       const result = await send({
-        ...message, url: link, tag: `incident:${incidentId}`, type: "incident", severity, urgent: severity === "error",
+        ...message, url: link, tag: `incident:${incidentId}`, type: docker ? "container" : "incident", severity, urgent: severity === "error",
         channels, recipientUserIds: recipients.map(user => user.id),
       });
       quiet = result.quiet;

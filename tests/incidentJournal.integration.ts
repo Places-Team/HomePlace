@@ -20,8 +20,39 @@ import { readSmartHistory, SMART_SOURCE } from "../src/lib/incidents/smartHistor
 import { readSmartCounters, stableDiskId } from "../src/lib/incidents/smartPolicy";
 import { collectSmartReadings } from "../src/lib/smart";
 import { listFilesystemReadings } from "../src/lib/incidents/filesystems";
+import { recordDockerPoll, DOCKER_SOURCE } from "../src/lib/incidents/dockerJournal";
 
 const sourceId = "test-pve";
+
+test("Docker journals confirmed outages and restarts without treating unknown inventory as recovery", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const baseline = new Date("2026-11-29T12:00:00Z");
+  const at = (minutes: number) => new Date(baseline.getTime() + minutes * 60_000);
+  const app = { id: "first", name: "jellyfin", hostKey: "nas", hostLabel: "NAS", state: "running", status: "Up 5 hours", health: "healthy" };
+  const exited = { ...app, name: "maintenance-job", state: "exited", health: undefined };
+  const unhealthy = { ...app, health: "unhealthy" };
+  await recordDockerPoll([app, exited], at(0));
+  await recordDockerPoll([unhealthy, exited], at(1));
+  await recordDockerPoll([app, exited], at(2));
+  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE })).length, 0);
+  for (let minutes = 3; minutes <= 8; minutes++) await recordDockerPoll([unhealthy, exited], at(minutes));
+  const [active] = await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" });
+  assert.equal(active.kind, "docker.container");
+  assert.equal(active.startedAt.toISOString(), at(3).toISOString());
+  assert.match((await readIncident(active.id))!.openingObservation!.facts, /unhealthy/);
+  await recordDockerPoll([], at(10));
+  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" }))[0].id, active.id);
+  await recordDockerPoll([app, exited], at(11));
+  assert.equal((await readIncident(active.id))?.recoveredAt?.toISOString(), at(11).toISOString());
+  await recordDockerPoll([{ ...app, id: "replacement", status: "Up 1 minute" }, exited], at(12));
+  const [restart] = await listIncidents({ sourceId: DOCKER_SOURCE, state: "recovered" });
+  assert.equal(restart.kind, "docker.restart");
+  assert.match((await readIncident(restart.id))!.openingObservation!.facts, /replaced/);
+  await recordDockerPoll([unhealthy], at(13));
+  await recordDockerPoll([], at(14));
+  await recordDockerPoll([unhealthy], at(22));
+  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" })).length, 0);
+});
 const now = new Date("2026-11-26T18:12:00Z");
 const resourceId = "disk:vault";
 const loss = { eventId: "a", resourceId, kind: "disk.link-lost", observedAt: "2026-11-26T18:10:00.000Z" } as const;
@@ -56,15 +87,15 @@ test("commits evidence and checkpoints atomically", async (t) => {
   assert.equal((await ingestObservations(sourceId, initial, now)).inserted, 1);
   const replay = { previousCheckpoint: "c1", checkpoint: "c2", replay: true, observations: [smart, loss, recovery] };
   assert.equal((await ingestObservations(sourceId, replay, now)).inserted, 2);
-  const [result] = await listIncidents({});
+  const [result] = await listIncidents({ sourceId });
   assert.equal(result.recoveredAt?.toISOString(), recovery.observedAt);
   assert.equal(result.status, "recovered");
 
   await prisma.$disconnect();
   assert.equal((await ingestObservations(sourceId, replay, now)).inserted, 0);
-  assert.equal((await listIncidents({}))[0].id, result.id);
-  assert.equal((await listIncidents({ state: "active" })).length, 0);
-  assert.equal((await listIncidents({ state: "recovered" }))[0].id, result.id);
+  assert.equal((await listIncidents({ sourceId }))[0].id, result.id);
+  assert.equal((await listIncidents({ sourceId, state: "active" })).length, 0);
+  assert.equal((await listIncidents({ sourceId, state: "recovered" }))[0].id, result.id);
   assert.equal((await readIncident(result.id))?.timeline.length, 2);
   assert.equal(await prisma.monitorObservation.count({ where: { sourceId } }), 3);
 
@@ -75,7 +106,7 @@ test("commits evidence and checkpoints atomically", async (t) => {
   await assert.rejects(ingestObservations(sourceId, broken, now), CheckpointConflict);
   assert.equal(await prisma.monitorObservation.count({ where: { sourceId } }), 3);
   assert.equal((await prisma.monitorSource.findUniqueOrThrow({ where: { id: sourceId } })).checkpoint, "c2");
-  assert.equal(await prisma.incidentTransition.count({ where: { deliveryState: "pending" } }), 0);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: result.id, deliveryState: "pending" } }), 0);
 });
 
 test("mount and capacity problems recover only on new evidence of the expected filesystem", async (t) => {

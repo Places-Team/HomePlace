@@ -6,6 +6,7 @@ import { readIncident } from "@/lib/incidents/journal";
 import { decodeFilesystemReading } from "@/lib/incidents/filesystems";
 import { decodeAvailability } from "@/lib/incidents/availability";
 import { decodeBackup } from "@/lib/incidents/backups";
+import { decodeDockerEvidence } from "@/lib/incidents/dockerJournal";
 import { decodeSmartReading } from "@/lib/incidents/smartHistory";
 import { evaluateFilesystem } from "@/lib/incidents/hostSources";
 import { bytes, percent } from "@/lib/format";
@@ -30,12 +31,14 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const openingAvailability = incident.openingObservation?.kind === "availability.sample" ? decodeAvailability(incident.openingObservation.facts) : null;
   const openingBackup = incident.openingObservation?.kind === "backup.sample" ? decodeBackup(incident.openingObservation.facts) : null;
   const openingSmart = incident.openingObservation?.kind === "disk.smart-reading" ? decodeSmartReading(incident.openingObservation.facts) : null;
-  const nextAction = openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
+  const docker = incident.openingObservation?.kind === "docker.observation" ? decodeDockerEvidence(incident.openingObservation.facts) : null;
+  const restart = incident.kind === "docker.restart";
+  const nextAction = docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
-    [d.source, incident.sourceId], [d.severity, incident.severity === "warn" ? d.warning : d.critical], [d.impact, d.unknown],
+    [d.source, docker?.host ?? incident.sourceId], ...(restart ? [] : [[d.severity, incident.severity === "warn" ? d.warning : d.critical]]), [d.impact, d.unknown],
     [d.started, time.format(incident.startedAt)], [d.last, time.format(incident.lastObservedAt)],
-    ...(incident.recoveredAt ? [[d.restored, time.format(incident.recoveredAt)]] : []),
+    ...(incident.recoveredAt && !restart ? [[d.restored, time.format(incident.recoveredAt)]] : []),
     ...(incident.occurrences > 1 ? [[d.repeat, incident.occurrences]] : []),
     ...(openingReading?.backingMount && openingReading.path !== openingReading.backingMount ? [[d.backing, openingReading.backingMount]] : []),
     ...(openingReading?.dependents.length ? [[d.possibleImpact, openingReading.dependents.join(", ")]] : []),
@@ -47,8 +50,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? incident.resourceId}</h1>
-          <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? incident.resourceId}</h1>
+          {!restart && <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
         </div>
       </header>
       <div className="flex flex-wrap items-center gap-3">
@@ -110,6 +113,10 @@ function SmartTimelineReading({ facts, copy }: { facts: string; copy: ReturnType
 }
 
 function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typeof incidentCopy>) {
+  if (event.kind === "docker.observation") {
+    const reading = decodeDockerEvidence(event.facts);
+    return reading ? copy.dockerStates[reading.status] : copy.unknown;
+  }
   if (event.kind === "filesystem.sample") return formatReading(event.facts, copy);
   if (event.kind === "availability.sample") {
     const reading = decodeAvailability(event.facts);

@@ -181,7 +181,8 @@ export async function readIncident(id: string) {
   const timelineKind = row.kind.startsWith("filesystem.") ? "filesystem.sample"
     : row.kind.startsWith("availability.") ? "availability.sample"
     : row.kind.startsWith("backup.") ? "backup.sample"
-    : row.kind === "disk.smart" ? "disk.smart-reading" : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading"] };
+    : row.kind === "disk.smart" ? "disk.smart-reading"
+    : row.kind.startsWith("docker.") ? "docker.observation" : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation"] };
   const [recent, legacySmart, linkedSmart, openingObservation] = await Promise.all([
     prisma.monitorObservation.findMany({
       where: {

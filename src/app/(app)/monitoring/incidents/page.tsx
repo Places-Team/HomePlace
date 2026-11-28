@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
-import { memoryPressureLabels, MEMORY_PRESSURE_SOURCE } from "@/lib/incidents/memoryPressure";
-import { MEMORY_PRESSURE_KIND, MEMORY_PRESSURE_STALE_MS } from "@/lib/incidents/memoryPressurePolicy";
+import { hostPressureLabels } from "@/lib/incidents/hostPressure";
+import { pressureSignalForKind, PRESSURE_STALE_MS } from "@/lib/incidents/hostPressurePolicy";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, CardHeader } from "@/components/ui";
 import { canEdit } from "@/lib/auth";
@@ -50,7 +50,7 @@ export default async function IncidentJournalPage() {
     dockerIncidentLabels(incidents.filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId)),
     httpIncidentLabels(incidents.filter(row => row.sourceId === HTTP_SOURCE).map(row => row.openingEventId)),
     mediaIncidentLabels(incidents.filter(row => row.sourceId === MEDIA_QUEUE_SOURCE).map(row => row.openingEventId)),
-    memoryPressureLabels(incidents.filter(row => row.sourceId === MEMORY_PRESSURE_SOURCE).map(row => row.openingEventId)),
+    hostPressureLabels(incidents.filter(row => pressureSignalForKind(row.kind)).map(row => row.openingEventId)),
   ]);
   const forecastCount = filesystems.filter(row => row.forecast && row.forecast.expectedAt > now.getTime()).length;
   const backupRiskCount = backups.filter(({ reading, stale }) =>
@@ -74,7 +74,7 @@ export default async function IncidentJournalPage() {
           const label = observed ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId) ?? pressureLabels.get(eventId)
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
-          const pressureStale = incident.kind === MEMORY_PRESSURE_KIND && now.getTime() - incident.lastObservedAt.getTime() >= MEMORY_PRESSURE_STALE_MS;
+          const pressureStale = pressureSignalForKind(incident.kind) && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
           const warning = incident.severity === "warn";
           const restart = incident.kind === "docker.restart";
           const observedAt = incident.recoveredAt ?? incident.lastObservedAt;

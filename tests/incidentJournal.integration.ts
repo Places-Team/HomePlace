@@ -28,12 +28,13 @@ import { collectMediaQueue, MEDIA_QUEUE_SOURCE } from "../src/lib/incidents/medi
 import { saveArr } from "../src/lib/services";
 import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy";
 import type { SourceBatch } from "../src/lib/incidents/observations";
-import { collectMemoryPressure, MEMORY_PRESSURE_SOURCE } from "../src/lib/incidents/memoryPressure";
+import { collectHostPressure } from "../src/lib/incidents/hostPressure";
+import { pressureSignals } from "../src/lib/incidents/hostPressurePolicy";
 import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
 
-test("Prometheus pressure opens once, survives missing data and recovers on sustained low pressure", async (t) => {
+test("Prometheus memory and I/O pressure recover independently on sustained low readings", async (t) => {
   t.after(() => prisma.$disconnect());
   let mode = "high";
   let queryShape: { range: number; step: number; expression: string } | undefined;
@@ -44,9 +45,12 @@ test("Prometheus pressure opens once, survives missing data and recovers on sust
     queryShape = { range: end - start, step: Number(url.searchParams.get("step")), expression: url.searchParams.get("query") ?? "" };
     const values = Array.from({ length: 11 }, (_, i) => [start + i * 60, mode === "high" ? "0.08" : "0.002"]);
     if (mode === "gap") values.splice(5, 1);
-    response.end(JSON.stringify({ status: "success", data: { resultType: "matrix", result: [{
-      metric: { job: "node", instance: "fixture-psi:9100" }, values,
-    }] } }));
+    const result = [
+      { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "memory" }, values },
+      { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "io" },
+        values: values.map(([time]) => [time, mode === "both-low" ? "0.003" : "0.07"]) },
+    ];
+    response.end(JSON.stringify({ status: "success", data: { resultType: "matrix", result } }));
   });
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
@@ -55,13 +59,15 @@ test("Prometheus pressure opens once, survives missing data and recovers on sust
   assert.ok(address && typeof address !== "string");
   await savePrometheus({ url: `http://127.0.0.1:${address.port}` });
   const at = (minute: number) => new Date(Date.parse("2026-11-29T11:00:00Z") + minute * 60_000);
-  const collect = (minute: number) => collectMemoryPressure('"node"', at(minute));
+  const collect = (minute: number) => collectHostPressure('"node"', at(minute));
   await collect(0);
   assert.equal(queryShape?.range, 600);
   assert.equal(queryShape?.step, 60);
   assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_memory_stalled_seconds_total/);
-  const [incident] = await listIncidents({ sourceId: MEMORY_PRESSURE_SOURCE, state: "active" });
-  assert.ok(incident);
+  assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_io_stalled_seconds_total/);
+  const [incident] = await listIncidents({ sourceId: pressureSignals.memory.sourceId, state: "active" });
+  const [io] = await listIncidents({ sourceId: pressureSignals.io.sourceId, state: "active" });
+  assert.ok(incident && io);
   await collect(0);
   await collect(1);
   mode = "gap";
@@ -74,7 +80,16 @@ test("Prometheus pressure opens once, survives missing data and recovers on sust
   const detail = await readIncident(incident.id);
   assert.equal(detail?.recoveredAt?.getTime(), at(6).getTime());
   assert.equal(detail?.timeline.length, 2);
-  assert.equal((await listIncidents({ sourceId: MEMORY_PRESSURE_SOURCE })).length, 1);
+  assert.equal((await listIncidents({ sourceId: pressureSignals.memory.sourceId })).length, 1);
+  const ioDetail = await readIncident(io.id);
+  assert.equal(ioDetail?.recoveredAt, null);
+  assert.equal(ioDetail?.lastObservedAt.getTime(), at(6).getTime());
+  assert.deepEqual(ioDetail?.timeline.map(row => row.kind), ["host.io-pressure-sample"]);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: io.id, kind: "opened" } }), 1);
+  mode = "both-low";
+  await collect(7);
+  assert.equal((await readIncident(io.id))?.recoveredAt?.getTime(), at(7).getTime());
+  assert.equal((await readIncident(incident.id))?.recoveredAt?.getTime(), at(6).getTime());
 });
 
 test("OOM observations survive replay as historical events without implying recovery", async (t) => {

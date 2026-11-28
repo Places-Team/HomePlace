@@ -18,7 +18,7 @@ import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from
 import { BackupEvidence } from "../BackupEvidence";
 import { SmartMetrics, verdictText } from "../SmartReading";
 import { markIncidentSeen, muteIncident } from "@/actions/incidents";
-import { decodeMemoryPressure, MEMORY_PRESSURE_STALE_MS } from "@/lib/incidents/memoryPressurePolicy";
+import { decodeHostPressure, pressureSignalForKind, pressureSignals, PRESSURE_STALE_MS } from "@/lib/incidents/hostPressurePolicy";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 
 export default async function IncidentDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -38,13 +38,16 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const docker = incident.openingObservation?.kind === "docker.observation" ? decodeDockerEvidence(incident.openingObservation.facts) : null;
   const http = incident.openingObservation?.kind === "network.observation" ? decodeHttpEvidence(incident.openingObservation.facts) : null;
   const media = incident.openingObservation?.kind === "media.queue-observation" ? decodeMediaQueueEvidence(incident.openingObservation.facts) : null;
-  const pressure = incident.openingObservation?.kind === "host.memory-pressure-sample" ? decodeMemoryPressure(incident.openingObservation.facts) : null;
-  const pressureStale = pressure && now.getTime() - incident.lastObservedAt.getTime() >= MEMORY_PRESSURE_STALE_MS;
+  const pressureSignal = pressureSignalForKind(incident.kind);
+  const ioPressure = pressureSignal === pressureSignals.io;
+  const pressure = pressureSignal && incident.openingObservation?.kind === pressureSignal.sampleKind
+    ? decodeHostPressure(incident.openingObservation.facts) : null;
+  const pressureStale = pressure && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
   const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
   const observed = incident.status === "observed";
   const nextAction = observed ? incident.kind === "host.cgroup-oom" ? d.cgroupOomCheck : d.oomCheck
-    : pressure ? d.pressureCheck : media ? d.mediaQueueCheck : http ? d.httpCheck : docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
+    : pressure ? ioPressure ? d.ioPressureCheck : d.pressureCheck : media ? d.mediaQueueCheck : http ? d.httpCheck : docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
     http ? [d.probeLocation, d.homeplaceServer] : [d.source, pressure ? "Prometheus" : media?.instance ?? docker?.host ?? incident.sourceId], ...(restart ? [] : [[d.severity, incident.severity === "warn" ? d.warning : d.critical]]), [d.impact, d.unknown],
@@ -150,9 +153,10 @@ function SmartTimelineReading({ facts, copy }: { facts: string; copy: ReturnType
 }
 
 function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typeof incidentCopy>) {
-  if (event.kind === "host.memory-pressure-sample") {
-    const reading = decodeMemoryPressure(event.facts);
-    return reading ? `${copy.pressureWindow} · ${percent(reading.minimum * 100, 1)} – ${percent(reading.maximum * 100, 1)}` : copy.missing;
+  const ioPressure = event.kind === pressureSignals.io.sampleKind;
+  if (ioPressure || event.kind === pressureSignals.memory.sampleKind) {
+    const reading = decodeHostPressure(event.facts);
+    return reading ? `${ioPressure ? copy.ioPressureWindow : copy.pressureWindow} · ${percent(reading.minimum * 100, 1)} – ${percent(reading.maximum * 100, 1)}` : copy.missing;
   }
   if (event.kind === "host.oom" || event.kind === "host.cgroup-oom") return incidentTitle(event.kind, copy);
   if (event.kind === "media.queue-observation") {

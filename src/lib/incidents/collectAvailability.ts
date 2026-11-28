@@ -3,7 +3,7 @@ import { settings } from "../config";
 import { prometheusAvailability } from "../prometheus";
 import { proxmoxAvailability } from "../proxmox";
 import { publishAvailability } from "./publishAvailability";
-import { collectMemoryPressure } from "./memoryPressure";
+import { collectHostPressure } from "./hostPressure";
 import { expectedGuests, prometheusReadings, proxmoxGuestReadings, proxmoxNodeReadings, type AvailabilityReading, type AvailabilitySample } from "./availabilityPolicy";
 
 const POLL_MS = 60_000;
@@ -49,7 +49,7 @@ async function collectPrometheus() {
   const targets = result.status === "online" ? prometheusReadings(result.samples, now) : [];
   await publishAvailability(PROM_SOURCE, [integration("api:prometheus", "Prometheus", result.status), ...targets], now);
   if (targets.some(target => target.reading.status === "online")) {
-    await collectMemoryPressure(jobMatcher, now).catch(() => console.error("Prometheus memory pressure collection failed"));
+    await collectHostPressure(jobMatcher, now).catch(() => console.error("Prometheus host pressure collection failed"));
   }
 }
 

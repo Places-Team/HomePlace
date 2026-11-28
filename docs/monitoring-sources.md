@@ -26,11 +26,11 @@ The journal also records completed process kills reported by the kernel as `Out 
 
 Fresh OOM observations enter the incident notification queue. Host OOM is urgent and cgroup OOM is a warning. Each source and OOM type can queue one notification per five minutes of observation time. Every distinct event stays in history. Replay and observations older than five minutes stay in history, and queued notifications respect maintenance windows.
 
-### Sustained memory pressure
+### Sustained memory and I/O pressure
 
-With monitoring and Prometheus enabled, HomePlace checks Linux PSI for the configured node exporter jobs. The metric `node_pressure_memory_stalled_seconds_total` measures time during which all non-idle tasks are stalled on memory. The collector uses one ten-minute range query with one-minute evaluation steps and requires successful scrapes and fresh PSI samples throughout that window. A warning opens when all two-minute rate estimates are at least 5%. Recovery requires all estimates to be at most 1%. Incomplete, unavailable, or mixed readings leave the incident open. After three minutes without confirmation the journal shows that current pressure is unconfirmed.
+With monitoring and Prometheus enabled, HomePlace checks Linux PSI for the configured node exporter jobs. The metrics `node_pressure_memory_stalled_seconds_total` and `node_pressure_io_stalled_seconds_total` measure time during which all non-idle tasks are stalled on memory or I/O respectively. Each signal has an independent incident lifecycle. The collector uses one ten-minute range query with one-minute evaluation steps and requires successful scrapes and fresh PSI samples throughout that window. A warning opens when all two-minute rate estimates are at least 5%. Recovery requires all estimates to be at most 1%. Incomplete, unavailable, or mixed readings leave the incident open. After three minutes without confirmation the journal shows that current pressure is unconfirmed.
 
-This requires kernel PSI support and node exporter's pressure collector. Healthy targets without PSI do not produce memory pressure readings.
+This requires kernel PSI support and node exporter's pressure collector. The I/O signal measures host-wide stalls. Investigate per-device latency and disk activity to identify the affected device.
 
 ## Guest mounts and capacity
 

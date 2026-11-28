@@ -29,7 +29,7 @@ export async function recordBackup(tx: Prisma.TransactionClient, sourceId: strin
   await tx.monitoredBackup.upsert({ where, create: { ...identity, observedAt, facts: retained }, update: { observedAt, facts: retained } });
   const changed = await updateSampleProblem(tx, {
     scope: { ...identity, kind: "backup.coverage" }, state: evaluateBackup(reading), eventId: event.eventId,
-    observedAt, alertable, severity: "warn",
+    observedAt, alertable, severity: reading.verification === "failed" ? "error" : "warn",
   });
   return changed || previous?.facts !== retained;
 }

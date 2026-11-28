@@ -13,6 +13,9 @@ import { proxmoxAvailability } from "../src/lib/proxmox";
 import { savePbs } from "../src/lib/services";
 import { collectBackups } from "../src/lib/incidents/collectBackups";
 import { listBackupReadings } from "../src/lib/incidents/backups";
+import { dispatchIncidentTransitions } from "../src/lib/incidents/dispatch";
+import type { DeliveryResult, Notification } from "../src/lib/notify";
+import { notificationFeed } from "../src/lib/notifications";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -248,4 +251,59 @@ test("PBS collection preserves a coverage incident across permission loss and cl
   await collectBackups();
   assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "active" })).length, 0);
   assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "recovered" }))[0].id, active.id);
+});
+
+test("incident queue retries only failed channels and writes one authorized feed entry", async (t) => {
+  t.after(() => prisma.$disconnect());
+  await prisma.incidentTransition.updateMany({ where: { deliveryState: "pending" }, data: { deliveryState: "suppressed" } });
+  await prisma.user.createMany({ data: [
+    { id: "incident-admin", role: "admin", name: "Admin", login: "incident-admin", locale: "ru" },
+    { id: "incident-viewer", role: "viewer", name: "Viewer", login: "incident-viewer" },
+  ] });
+  const sourceId = "test-notify";
+  await prisma.monitorSource.create({ data: { id: sourceId } });
+  const when = new Date();
+  const resourceId = "root";
+  const sample: FilesystemReading = {
+    path: "/", backingMount: "/", mountState: "matched", totalBytes: 100 * 1024 ** 3, availableBytes: 10 * 1024 ** 3,
+    totalInodes: 100, availableInodes: 50, warnAvailableBytes: 20 * 1024 ** 3, warnUsedPercent: 85, dependents: [], startupDependents: [],
+  };
+  const collect = (step: number, reading: FilesystemReading, at: Date) => ingestObservations(sourceId, {
+    previousCheckpoint: step === 1 ? null : String(step - 1), checkpoint: String(step), replay: false,
+    observations: [{ kind: "filesystem.sample", eventId: `capacity-${step}`, resourceId, observedAt: at.toISOString(), reading }],
+  }, at);
+  await collect(1, sample, when);
+  const [incident] = await listIncidents({ sourceId, state: "active" });
+  const sendCalls: Notification[] = [];
+  const delivered: DeliveryResult = { push: 1, link: 1, telegram: true, ntfy: false, webhook: false, email: false, quiet: false, suppressed: false };
+  const send = async (notification: Notification) => {
+    sendCalls.push(notification);
+    return sendCalls.length === 1 ? { ...delivered, telegram: false, retryChannels: ["telegram" as const] } : delivered;
+  };
+  await dispatchIncidentTransitions(when, send);
+  await dispatchIncidentTransitions(when, send);
+  assert.equal(sendCalls.length, 1);
+  assert.deepEqual(sendCalls[0].recipientUserIds, ["incident-admin"]);
+  const afterRetry = new Date(when.getTime() + 31_000);
+  await dispatchIncidentTransitions(afterRetry, send);
+  assert.deepEqual(sendCalls[1].channels, ["telegram"]);
+  assert.equal(sendCalls[0].tag, sendCalls[1].tag);
+  const feed = await notificationFeed("incident-admin");
+  const events = feed.items.filter(item => item.type === "incident");
+  assert.equal(events.length, 1);
+  assert.equal(events[0].count, 1);
+  assert.equal(events[0].url, `/monitoring/incidents/${incident.id}`);
+  assert.equal((await notificationFeed("incident-viewer")).items.some(item => item.type === "incident"), false);
+
+  const worsening = new Date(when.getTime() + 60_000);
+  await collect(2, { ...sample, availableBytes: 1024 ** 3 }, worsening);
+  await dispatchIncidentTransitions(worsening, send);
+  assert.equal(sendCalls[2].urgent, true);
+  assert.equal((await readIncident(incident.id))?.severity, "error");
+
+  const recovery = new Date(when.getTime() + 120_000);
+  await collect(3, { ...sample, availableBytes: 50 * 1024 ** 3 }, recovery);
+  await dispatchIncidentTransitions(recovery, send);
+  assert.equal(sendCalls[3].severity, "info");
+  assert.equal(sendCalls[3].url, sendCalls[0].url);
 });

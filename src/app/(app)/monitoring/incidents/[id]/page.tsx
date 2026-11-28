@@ -11,6 +11,8 @@ import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "../copy";
 import { BackupEvidence } from "../BackupEvidence";
+import { markIncidentSeen, muteIncident } from "@/actions/incidents";
+import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 
 export default async function IncidentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await pageUser();
@@ -19,6 +21,9 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   if (!incident) notFound();
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);
+  const now = new Date();
+  const muted = !!incident.mutedUntil && incident.mutedUntil > now;
+  const maintenance = maintenanceWindow(process.env.HOMEPLACE_INCIDENT_MAINTENANCE, incident, now);
   const openingReading = incident.openingObservation?.kind === "filesystem.sample" ? decodeFilesystemReading(incident.openingObservation.facts) : null;
   const openingAvailability = incident.openingObservation?.kind === "availability.sample" ? decodeAvailability(incident.openingObservation.facts) : null;
   const openingBackup = incident.openingObservation?.kind === "backup.sample" ? decodeBackup(incident.openingObservation.facts) : null;
@@ -43,6 +48,20 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
           <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>
         </div>
       </header>
+      <div className="flex flex-wrap items-center gap-3">
+        {incident.seenAt ? <Badge>{d.seen}</Badge> : (
+          <form action={markIncidentSeen.bind(null, incident.id)}>
+            <button type="submit" className="min-h-11 rounded-control border border-line px-3 text-sm hover:bg-raised">{d.markSeen}</button>
+          </form>
+        )}
+        {(!incident.recoveredAt || muted) && (
+          <form action={muteIncident.bind(null, incident.id, !muted)}>
+            <button type="submit" className="min-h-11 rounded-control border border-line px-3 text-sm hover:bg-raised">{muted ? d.unmute : d.muteHour}</button>
+          </form>
+        )}
+        {muted && incident.mutedUntil && <span className="text-sm text-muted">{d.mutedUntil} · {time.format(incident.mutedUntil)}</span>}
+        {maintenance && <Badge tone="warn">{d.maintenance} · {time.format(new Date(maintenance.until))}</Badge>}
+      </div>
       <Card as="section">
         <dl className="grid gap-3 p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {metadata.map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="text-muted">{label}</dt><dd>{value}</dd></div>)}

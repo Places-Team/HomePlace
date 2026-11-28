@@ -781,6 +781,11 @@ model IncidentTransition {
   kind          String
   observedAt    DateTime
   deliveryState String
+  attempts      Int       @default(0)
+  retryAt       DateTime?
+  claimToken    String?
+  leaseUntil    DateTime?
+  channelsLeft  String?
 
   @@id([incidentId, eventId, kind])
   @@index([deliveryState, observedAt])

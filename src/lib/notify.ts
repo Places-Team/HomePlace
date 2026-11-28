@@ -6,6 +6,7 @@ import { send as sendTelegram } from "./telegram";
 import { inQuietHours } from "./quietHours";
 import { telegramConfig } from "./integrations";
 import { queueLinkNotifications } from "./linkDevices";
+import { appUrl } from "./config";
 import { ntfyEndpoint, ntfyResponseError } from "./ntfyAddress";
 import {
   NOTIFY_POLICY_KEY,
@@ -194,6 +195,7 @@ export type DeliveryResult = {
   quiet: boolean;
   /** The policy withheld this kind of event from notifications. */
   suppressed: boolean;
+  retryChannels?: ("push" | "link" | "telegram")[];
 };
 
 export async function notifyPolicy(): Promise<NotifyPolicy> {
@@ -227,28 +229,35 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
   const jobs: Promise<void>[] = [];
 
   const recipients = message.recipientUserIds ?? await alertRecipients();
-  if (channel("push")) jobs.push(
+  const retryChannels: NonNullable<DeliveryResult["retryChannels"]> = [];
+  if (channel("push") && recipients.length) jobs.push(
     sendPush(recipients, { title: message.title, body: message.body, url: targetUrl, tag: message.tag, urgent: message.urgent })
       .then((r) => {
         result.push = r.sent;
+        if (r.sent === 0 && r.failed > 0) retryChannels.push("push");
       })
-      .catch(() => {})
+      .catch(() => { retryChannels.push("push"); })
   );
   jobs.push(
     (channel("link") ? queueLinkNotifications(recipients, { title: message.title, body: message.body, url: targetUrl, tag: message.tag, urgent: message.urgent }) : Promise.resolve(0))
       .then((queued) => {
         result.link = queued;
       })
-      .catch(() => {})
+      .catch(() => { retryChannels.push("link"); })
   );
 
   if (channel("telegram") && telegram?.enabled && !message.skipTelegram) {
+    let destination = "";
+    if (message.type === "incident" && targetUrl) {
+      try { destination = `\n${escapeHtml(new URL(targetUrl, appUrl()).href)}`; } catch { /* Invalid app URL. */ }
+    }
     jobs.push(
-      sendTelegram(`<b>${escapeHtml(message.title)}</b>\n${escapeHtml(message.body)}`)
+      sendTelegram(`<b>${escapeHtml(message.title)}</b>\n${escapeHtml(message.body)}${destination}`)
         .then((r) => {
           result.telegram = r.ok;
+          if (!r.ok) retryChannels.push("telegram");
         })
-        .catch(() => {})
+        .catch(() => { retryChannels.push("telegram"); })
     );
   }
 
@@ -283,6 +292,7 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
   }
 
   await Promise.all(jobs);
+  if (retryChannels.length) result.retryChannels = retryChannels;
   return result;
 }
 

@@ -11,5 +11,7 @@ export async function register() {
     startAvailabilityCollector();
     const { startBackupCollector } = await import("./lib/incidents/collectBackups");
     startBackupCollector();
+    const { startIncidentNotificationWorker } = await import("./lib/incidents/dispatch");
+    startIncidentNotificationWorker();
   }
 }

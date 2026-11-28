@@ -954,6 +954,7 @@ export const en = {
     kindLogin: "Sign-ins",
     kindTelegramBot: "Telegram bots",
     kindContainer: "Containers",
+    kindIncident: "Infrastructure incidents",
     schedules: "Scheduled actions",
     schedulesHint:
       "Do a thing on a clock — restart a container, run a scene, send a reminder. Run on the monitor's tick.",

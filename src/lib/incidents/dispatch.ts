@@ -1,0 +1,97 @@
+import "server-only";
+import { createHash, randomUUID } from "node:crypto";
+import { settings } from "../config";
+import { prisma } from "../db";
+import { notify } from "../notify";
+import { incidentDeliveryDecision, incidentMessage, nextDeliveryAttempt } from "./notificationPolicy";
+
+const DEFAULT_CHANNELS = ["push", "link", "telegram"] as const;
+type IncidentChannel = typeof DEFAULT_CHANNELS[number];
+let timer: ReturnType<typeof setInterval> | undefined;
+let running = false;
+
+function remainingChannels(value: string | null): IncidentChannel[] {
+  if (value === null) return [...DEFAULT_CHANNELS];
+  return DEFAULT_CHANNELS.filter(channel => value.split(",").includes(channel));
+}
+
+export async function dispatchIncidentTransitions(now: Date, send = notify) {
+  const due = {
+    OR: [
+      { deliveryState: "pending", OR: [{ retryAt: null }, { retryAt: { lte: now } }] },
+      { deliveryState: "delivering", leaseUntil: { lte: now } },
+    ],
+  };
+  const batch = await prisma.incidentTransition.findMany({ where: due, orderBy: [{ observedAt: "asc" }, { eventId: "asc" }], take: 10 });
+  for (const transition of batch) {
+    const { incidentId, eventId, kind } = transition;
+    const key = { incidentId, eventId, kind };
+    const claimToken = randomUUID();
+    const claimed = await prisma.incidentTransition.updateMany({ where: { ...key, ...due }, data: {
+      claimToken, deliveryState: "delivering", leaseUntil: new Date(Math.max(now.getTime(), Date.now()) + 120_000),
+    } });
+    if (!claimed.count) continue;
+    const finish = (deliveryState: string, retryAt: Date | null = null, attempts = transition.attempts, channelsLeft = transition.channelsLeft) =>
+      prisma.incidentTransition.updateMany({ where: { ...key, claimToken }, data: { deliveryState, retryAt, attempts, channelsLeft, claimToken: null, leaseUntil: null } });
+    const incident = await prisma.infrastructureIncident.findUnique({ where: { id: incidentId } });
+    if (!incident) continue;
+    const decision = incidentDeliveryDecision({ ...transition, incident }, now, process.env.HOMEPLACE_INCIDENT_MAINTENANCE);
+    if (decision !== "deliver") {
+      await finish(decision);
+      continue;
+    }
+
+    let channels = remainingChannels(transition.channelsLeft);
+    let quiet = false;
+    try {
+      const recipients = await prisma.user.findMany({ where: { disabled: false, role: { in: ["owner", "admin"] } }, select: { id: true, locale: true } });
+      if (!recipients.length) {
+        await finish("suppressed");
+        continue;
+      }
+      const severity = kind === "recovered" ? "info" : incident.severity === "error" ? "error" : "warn";
+      const identity = JSON.stringify([incidentId, eventId, kind]);
+      const link = `/monitoring/incidents/${encodeURIComponent(incidentId)}`;
+      // Only generic copy is persisted in the feed. The linked page enforces the current role.
+      await prisma.$transaction(recipients.map(user => {
+        const id = `incident-${createHash("sha256").update(JSON.stringify([identity, user.id])).digest("hex")}`;
+        const message = incidentMessage(kind, user.locale, incident.kind);
+        return prisma.event.upsert({ where: { id }, update: {}, create: {
+          id, userId: user.id, type: "incident", severity, title: message.title, detail: message.body, actor: incidentId,
+        } });
+      }));
+      const message = incidentMessage(kind, settings.defaultLocale(), incident.kind);
+      const result = await send({
+        ...message, url: link, tag: `incident:${incidentId}`, type: "incident", severity, urgent: severity === "error",
+        channels, recipientUserIds: recipients.map(user => user.id),
+      });
+      quiet = result.quiet;
+      if (!quiet) channels = result.suppressed ? [] : channels.filter(channel => result.retryChannels?.includes(channel));
+    } catch {
+      // A transport can fail after accepting a message. Stable tags and feed IDs limit retries to the same incident.
+    }
+
+    if (!channels.length) {
+      await finish("delivered", null, transition.attempts, "");
+      continue;
+    }
+    const next = nextDeliveryAttempt(now, transition.attempts, quiet);
+    if (next) await finish("pending", next.retryAt, next.attempts, channels.join(","));
+    else await finish("failed", null, transition.attempts, channels.join(","));
+  }
+}
+
+async function poll() {
+  if (running) return;
+  running = true;
+  try { await dispatchIncidentTransitions(new Date()); }
+  catch { console.error("Incident notification queue failed"); }
+  finally { running = false; }
+}
+
+export function startIncidentNotificationWorker() {
+  if (timer || !settings.monitorEnabled()) return;
+  setTimeout(() => void poll(), 7000).unref();
+  timer = setInterval(() => void poll(), 15_000);
+  timer.unref();
+}

@@ -7,6 +7,7 @@ import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
+import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
@@ -54,6 +55,8 @@ export default async function IncidentJournalPage() {
                       <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{incident.severity === "warn" ? d.warning : d.critical}</Badge>
                     )}
                     {incident.status === "recovered" && <Badge tone="ok">{d.restored}</Badge>}
+                    {incident.mutedUntil && incident.mutedUntil > now && <Badge>{d.mutedUntil} · {time.format(incident.mutedUntil)}</Badge>}
+                    {maintenanceWindow(process.env.HOMEPLACE_INCIDENT_MAINTENANCE, incident, now) && <Badge>{d.maintenance}</Badge>}
                   </Link>
                 </li>
               ))}

@@ -26,10 +26,13 @@ export async function recordFilesystem(tx: Prisma.TransactionClient, sourceId: s
   await tx.monitoredFilesystem.upsert({ where, create: { ...identity, observedAt, facts }, update: { observedAt, facts } });
   const { mountState } = event.reading;
   const mount = mountState === "matched" ? "ok" : mountState === "unknown" ? "unknown" : "problem";
-  const { capacity } = evaluateFilesystem(event.reading);
+  const { capacity, lowBytes, lowInodes, usedPercent, inodeUsedPercent } = evaluateFilesystem(event.reading);
+  const { availableBytes } = event.reading;
+  const critical = (lowBytes && availableBytes !== null && availableBytes <= 5 * 1024 ** 3 && usedPercent !== null && usedPercent >= 95) ||
+    (lowInodes && inodeUsedPercent !== null && inodeUsedPercent >= 99);
   const common = { observedAt, alertable, eventId: event.eventId };
   await updateSampleProblem(tx, { ...common, scope: { ...identity, kind: "filesystem.mount" }, state: mount, severity: "error" });
-  await updateSampleProblem(tx, { ...common, scope: { ...identity, kind: "filesystem.capacity" }, state: capacity === "low" ? "problem" : capacity, severity: "warn" });
+  await updateSampleProblem(tx, { ...common, scope: { ...identity, kind: "filesystem.capacity" }, state: capacity === "low" ? "problem" : capacity, severity: critical ? "error" : "warn" });
 }
 
 export async function listFilesystemReadings(now: Date) {

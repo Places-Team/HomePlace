@@ -954,6 +954,7 @@ export const ru: Dictionary = {
     kindLogin: "Входы",
     kindTelegramBot: "Telegram-боты",
     kindContainer: "Контейнеры",
+    kindIncident: "Инциденты инфраструктуры",
     schedules: "Действия по расписанию",
     schedulesHint:
       "Делать что-то по времени — перезапуск контейнера, сцена HA, напоминание. Выполняется на тике монитора.",

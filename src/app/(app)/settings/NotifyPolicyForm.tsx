@@ -31,6 +31,7 @@ export function NotifyPolicyForm({ d, policy: initial }: { d: Dictionary; policy
     login: d.settings.kindLogin,
     "telegram-bot": d.settings.kindTelegramBot,
     container: d.settings.kindContainer,
+    incident: d.settings.kindIncident,
   };
 
   function setKind(type: string, rule: TypeRule) {

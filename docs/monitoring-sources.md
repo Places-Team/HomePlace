@@ -87,3 +87,17 @@ Set `failureDomain` to `same-host`, `independent`, or `unknown` based on where t
 An optional `task` names the PBS node and exact worker identifiers, for example `{ "node": "localhost", "workerType": "backup", "workerId": "example-store:vm/100" }`. Confirm the worker identifiers from your task history. PBS may restrict task visibility to the token's own tasks. HomePlace searches the latest 100 matching task rows and reports missing evidence if the exact worker is absent. Raw task messages, credentials and identifiers from task payloads are discarded.
 
 Set `inventoryComplete: true` only when the read token has audit visibility for the configured datastore and namespace. Otherwise an empty response leaves snapshot evidence unknown. A snapshot with an unreadable manifest cannot confirm backup completion or archive coverage.
+
+## Incident notifications
+
+Owners and administrators receive incident entries in the web bell. Browser push, enrolled Link devices and configured Telegram delivery follow the notification severity and incident settings. External messages link to the incident and omit infrastructure identifiers. The detail page checks the user's current role. Acknowledging an incident records a shared operator acknowledgement. Muting from the detail page suppresses pending and new notifications for that incident for one hour. The observations stay in its timeline.
+
+Set `HOMEPLACE_INCIDENT_MAINTENANCE` to a JSON array of planned windows. Each window has `from` and `until` timestamps including an offset. An optional `sourceId` and `resourceId` narrow the window to the matching source or resource. Omitting both applies the window globally. A transition observed during its maintenance window remains in the journal without an alert. Pending transitions are also suppressed if they would be sent during a matching maintenance window.
+
+```json
+[{ "sourceId": "internal:proxmox", "from": "2026-12-06T02:00:00+03:00", "until": "2026-12-06T03:00:00+03:00" }]
+```
+
+The queue records opening, recovery and escalation. An active capacity warning escalates if available space is at most 5 GiB and usage reaches 95%, or inode usage reaches 99%. A failed PBS verification can escalate an existing backup risk. A pending opening can be replaced by a more recent escalation or recovery. Recovery and escalation use the same incident link.
+
+Quiet hours defer external delivery while the web bell remains available. Failed channels are retried with backoff, and transitions older than 24 hours expire. The web feed deduplicates by transition and recipient. A process crash or a lost transport acknowledgement can still duplicate an external notification on a channel without idempotency. A partly successful browser push batch is not retried as a whole to avoid re-alerting the successful recipients.

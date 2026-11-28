@@ -9,5 +9,7 @@ export async function register() {
     startPlantReminderScheduler();
     const { startAvailabilityCollector } = await import("./lib/incidents/collectAvailability");
     startAvailabilityCollector();
+    const { startBackupCollector } = await import("./lib/incidents/collectBackups");
+    startBackupCollector();
   }
 }

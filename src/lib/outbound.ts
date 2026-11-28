@@ -28,7 +28,12 @@ export function httpBaseUrlError(value: string): string | null {
 }
 
 /** Read JSON without allowing a compromised service to fill server memory. */
-export async function limitedBytes(response: Response, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+type BoundedResponse = {
+  headers: { get(name: string): string | null };
+  body: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void>; releaseLock(): void } } | null;
+};
+
+export async function limitedBytes(response: BoundedResponse, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw new Error("response too large");
 
@@ -40,7 +45,7 @@ export async function limitedBytes(response: Response, maxBytes: number): Promis
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || !value) break;
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel();
@@ -61,7 +66,7 @@ export async function limitedBytes(response: Response, maxBytes: number): Promis
   return bytes;
 }
 
-export async function limitedJson<T>(response: Response, maxBytes = DEFAULT_JSON_LIMIT): Promise<T> {
+export async function limitedJson<T>(response: BoundedResponse, maxBytes = DEFAULT_JSON_LIMIT): Promise<T> {
   const bytes = await limitedBytes(response, maxBytes);
   return JSON.parse(new TextDecoder().decode(bytes)) as T;
 }

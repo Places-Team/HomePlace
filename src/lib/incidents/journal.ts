@@ -5,6 +5,7 @@ import { observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Ob
 import { monitoringSourceIds } from "./sourceAuth";
 import { recordFilesystem } from "./filesystems";
 import { recordAvailability } from "./availability";
+import { recordBackup } from "./backups";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
@@ -13,7 +14,7 @@ export class CheckpointConflict extends Error {}
 export class UnknownMonitorSource extends Error {}
 
 function facts(event: Observation): string {
-  if (event.kind === "filesystem.sample" || event.kind === "availability.sample") return JSON.stringify(event.reading);
+  if ("reading" in event) return JSON.stringify(event.reading);
   return JSON.stringify(event.kind === "disk.smart" ? { verdict: event.verdict } : {});
 }
 
@@ -128,6 +129,7 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
       if (event.kind === "availability.sample") {
         if (age < -30_000 || !(await recordAvailability(tx, sourceId, event, observedFacts, alertableIds.has(eventId)))) continue;
       }
+      if (event.kind === "backup.sample" && (age < -30_000 || !(await recordBackup(tx, sourceId, event, observedFacts, alertableIds.has(eventId))))) continue;
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
       if (LINK_KINDS.includes(kind)) resources.add(resourceId);
@@ -175,7 +177,8 @@ export async function readIncident(id: string) {
   if (!row) return null;
   const where = { sourceId: row.sourceId, resourceId: row.resourceId };
   const timelineKind = row.kind.startsWith("filesystem.") ? "filesystem.sample"
-    : row.kind.startsWith("availability.") ? "availability.sample" : { notIn: ["filesystem.sample", "availability.sample"] };
+    : row.kind.startsWith("availability.") ? "availability.sample"
+    : row.kind.startsWith("backup.") ? "backup.sample" : { notIn: ["filesystem.sample", "availability.sample", "backup.sample"] };
   const [recent, currentSmart, openingObservation] = await Promise.all([
     prisma.monitorObservation.findMany({
       where: {

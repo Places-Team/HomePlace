@@ -704,6 +704,17 @@ model MonitorSource {
   incidents      InfrastructureIncident[]
   filesystems    MonitoredFilesystem[]
   availability   MonitoredAvailability[]
+  backups        MonitoredBackup[]
+}
+
+model MonitoredBackup {
+  sourceId   String
+  source     MonitorSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  resourceId String
+  observedAt DateTime
+  facts      String
+
+  @@id([sourceId, resourceId])
 }
 
 model MonitoredAvailability {

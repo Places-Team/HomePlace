@@ -6,10 +6,12 @@ import { canEdit } from "@/lib/auth";
 import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
+import { listBackupReadings } from "@/lib/incidents/backups";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "./copy";
+import { BackupEvidence, BackupState } from "./BackupEvidence";
 
 export default async function IncidentJournalPage() {
   const user = await pageUser();
@@ -17,11 +19,11 @@ export default async function IncidentJournalPage() {
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);
   const now = new Date();
-  const [active, recovered, coverage, filesystems, availability] = await Promise.all([
+  const [active, recovered, coverage, filesystems, availability, backups] = await Promise.all([
     listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
-    listAvailability(now),
+    listAvailability(now), listBackupReadings(now),
   ]);
-  const availabilityLabels = new Map(availability.map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
+  const labels = new Map([...availability, ...backups].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const sections = [
     { title: d.active, empty: d.noneActive, incidents: active },
     { title: d.recovered, empty: d.noneRecovered, incidents: recovered },
@@ -43,7 +45,7 @@ export default async function IncidentJournalPage() {
                   <Link href={`/monitoring/incidents/${incident.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="min-w-0">
                       <div className="break-words text-sm font-medium">
-                        {incidentTitle(incident.kind, d)} · {availabilityLabels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
+                        {incidentTitle(incident.kind, d)} · {labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
                       </div>
                       <time dateTime={incident.lastObservedAt.toISOString()} className="text-sm text-muted">{time.format(incident.lastObservedAt)}</time>
                     </div>
@@ -59,6 +61,26 @@ export default async function IncidentJournalPage() {
           ) : <p className="px-4 py-3 text-sm text-muted">{empty}</p>}
         </Card>
       ))}
+      <Card as="section">
+        <CardHeader title={d.backups} />
+        {backups.length ? (
+          <div className="divide-y divide-line">
+            {backups.map(({ sourceId, resourceId, observedAt, stale, reading }) => (
+              <details key={`${sourceId}/${resourceId}`}>
+                <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm">
+                  <span className="break-words font-medium">{reading.label}</span>{" · "}
+                  <span className="text-muted">{d.backupDomains[reading.failureDomain]}</span>{" · "}
+                  <BackupState reading={reading} stale={stale} copy={d} />
+                </summary>
+                <div className="space-y-3 px-4 pb-4">
+                  <p className="text-sm text-muted">{d.last} · <time dateTime={observedAt.toISOString()}>{time.format(observedAt)}</time></p>
+                  <BackupEvidence reading={reading} copy={d} time={time} locale={user.locale} observedAt={observedAt} />
+                </div>
+              </details>
+            ))}
+          </div>
+        ) : <p className="px-4 py-3 text-sm text-muted">{d.noBackups}</p>}
+      </Card>
       <Card as="section">
         <CardHeader title={d.availability} />
         {availability.length ? (

@@ -1,8 +1,10 @@
 import "server-only";
-import { Agent } from "undici";
+import { Agent, fetch as undiciFetch } from "undici";
 import { getSetting, setSetting } from "./db";
 import { decrypt, encrypt } from "./secretBox";
 import { httpBaseUrl, limitedJson } from "./outbound";
+import { pbsLastAttempt, pbsSnapshotEvidence } from "./incidents/pbsEvidence";
+import type { BackupAttempt, BackupExpectation, BackupSnapshots, BackupSourceStatus } from "./incidents/backupPolicy";
 
 /**
  * The services this household actually runs.
@@ -632,6 +634,56 @@ export async function pbsConfig(): Promise<PbsSettings | null> {
   if (!stored?.url || !stored.tokenId) return null;
   const url = httpBaseUrl(stored.url);
   return url ? { ...stored, url, tokenSecret: await decrypt(stored.tokenSecret) } : null;
+}
+
+type PbsQuery = { status: "ok"; data: unknown } | { status: "unavailable" | "access-denied" | "unknown" };
+
+async function pbsQuery(cfg: PbsSettings, path: string, query: URLSearchParams): Promise<PbsQuery> {
+  try {
+    const res = await undiciFetch(`${cfg.url}/api2/json${path}?${query}`, {
+      headers: { authorization: `PBSAPIToken=${cfg.tokenId}:${cfg.tokenSecret}` },
+      dispatcher: cfg.verifyTls ? undefined : insecureAgent,
+      redirect: "manual", signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { status: res.status === 401 || res.status === 403 ? "access-denied" : "unavailable" };
+    }
+    try { return { status: "ok", data: await limitedJson(res) }; }
+    catch { return { status: "unknown" }; }
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+export function pbsBackupReader(cfg: PbsSettings) {
+  const tasks = new Map<string, Promise<PbsQuery>>();
+
+  async function snapshots(job: BackupExpectation): Promise<BackupSnapshots> {
+    const params = new URLSearchParams({ "backup-type": job.type, "backup-id": job.backupId });
+    if (job.namespace) params.set("ns", job.namespace);
+    const result = await pbsQuery(cfg, `/admin/datastore/${encodeURIComponent(job.store)}/snapshots`, params);
+    if (result.status !== "ok") return { status: result.status };
+    const evidence = pbsSnapshotEvidence(result.data, job);
+    // PBS may return an empty list when the token can only see its own groups.
+    if (evidence.status === "ok" && !evidence.snapshots.length && !evidence.unreadableSnapshots && !job.inventoryComplete) return { status: "unknown" };
+    return evidence;
+  }
+
+  async function attempt(job: BackupExpectation): Promise<{ status: BackupSourceStatus; attempt: BackupAttempt | null }> {
+    if (!job.task) return { status: "not-configured", attempt: null };
+    const { node, workerType } = job.task;
+    const cacheKey = JSON.stringify([node, job.store, workerType]);
+    let pending = tasks.get(cacheKey);
+    if (!pending) {
+      pending = pbsQuery(cfg, `/nodes/${encodeURIComponent(node)}/tasks`, new URLSearchParams({ store: job.store, typefilter: workerType, limit: "100" }));
+      tasks.set(cacheKey, pending);
+    }
+    const result = await pending;
+    return result.status === "ok" ? pbsLastAttempt(result.data, job.task) : { status: result.status, attempt: null };
+  }
+
+  return { snapshots, attempt };
 }
 
 export async function savePbs(input: PbsSettings | null): Promise<void> {

@@ -5,10 +5,12 @@ import { canEdit } from "@/lib/auth";
 import { readIncident } from "@/lib/incidents/journal";
 import { decodeFilesystemReading } from "@/lib/incidents/filesystems";
 import { decodeAvailability } from "@/lib/incidents/availability";
+import { decodeBackup } from "@/lib/incidents/backups";
 import { evaluateFilesystem } from "@/lib/incidents/hostSources";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "../copy";
+import { BackupEvidence } from "../BackupEvidence";
 
 export default async function IncidentDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await pageUser();
@@ -19,7 +21,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const time = incidentTimeFormat(user.locale);
   const openingReading = incident.openingObservation?.kind === "filesystem.sample" ? decodeFilesystemReading(incident.openingObservation.facts) : null;
   const openingAvailability = incident.openingObservation?.kind === "availability.sample" ? decodeAvailability(incident.openingObservation.facts) : null;
-  const nextAction = openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
+  const openingBackup = incident.openingObservation?.kind === "backup.sample" ? decodeBackup(incident.openingObservation.facts) : null;
+  const nextAction = openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
     [d.source, incident.sourceId], [d.severity, incident.severity === "warn" ? d.warning : d.critical], [d.impact, d.unknown],
@@ -36,7 +39,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? openingAvailability?.label ?? incident.resourceId}</h1>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? incident.resourceId}</h1>
           <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>
         </div>
       </header>
@@ -45,6 +48,15 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
           {metadata.map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="text-muted">{label}</dt><dd>{value}</dd></div>)}
         </dl>
       </Card>
+      {openingBackup && (
+        <Card as="section">
+          <CardHeader title={d.backups} />
+          <div className="space-y-3 p-4">
+            <p className="text-sm text-muted">{d.backupDomains[openingBackup.failureDomain]} · {time.format(incident.startedAt)}</p>
+            <BackupEvidence reading={openingBackup} copy={d} time={time} locale={user.locale} observedAt={incident.startedAt} />
+          </div>
+        </Card>
+      )}
       <Card as="section">
         <CardHeader title={d.timeline} />
         <ol className="divide-y divide-line">
@@ -74,6 +86,15 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
   if (event.kind === "availability.sample") {
     const reading = decodeAvailability(event.facts);
     return reading ? copy.availabilityStates[reading.status] : copy.unknown;
+  }
+  if (event.kind === "backup.sample") {
+    const reading = decodeBackup(event.facts);
+    if (!reading) return copy.unknown;
+    const issues = reading.components.filter(component => component.state === "missing" || component.state === "overdue");
+    return [copy.backupStates[reading.snapshotState], ...issues.map(component => component.label),
+      ...(reading.lastAttempt?.outcome === "failed" ? [copy.backupAttempts.failed] : []),
+      ...(reading.verification === "failed" ? [`${copy.backupVerify} · ${copy.failed}`] : []),
+    ].join(" · ");
   }
   return copy.events[event.kind as keyof typeof copy.events] ?? copy.unknown;
 }

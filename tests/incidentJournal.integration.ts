@@ -10,6 +10,9 @@ import type { FilesystemReading } from "../src/lib/incidents/hostSources";
 import { listAvailability } from "../src/lib/incidents/availability";
 import type { AvailabilityReading } from "../src/lib/incidents/availabilityPolicy";
 import { proxmoxAvailability } from "../src/lib/proxmox";
+import { savePbs } from "../src/lib/services";
+import { collectBackups } from "../src/lib/incidents/collectBackups";
+import { listBackupReadings } from "../src/lib/incidents/backups";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -183,4 +186,66 @@ test("Proxmox reads node inventory while reporting denied guest permissions inde
     nodes: { status: "online", data: [{ node: "fixture-node", status: "online" }] },
     guests: { status: "access-denied" },
   });
+});
+
+test("PBS collection preserves a coverage incident across permission loss and closes it on new evidence", async (t) => {
+  const seen: URL[] = [];
+  const snapshot = {
+    "backup-type": "vm", "backup-id": "100", "backup-time": Math.floor(Date.now() / 1000) - 3600,
+    size: 100, files: [{ filename: "drive-scsi0.img.fidx" }], verification: { state: "ok" },
+    comment: "private text excluded from incident data",
+  };
+  let denySnapshots = false;
+  const stub = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    seen.push(url);
+    response.setHeader("content-type", "application/json");
+    if (url.pathname === "/api2/json/admin/datastore/homelab/snapshots") {
+      if (denySnapshots) return response.writeHead(403).end("{}");
+      return response.end(JSON.stringify({ data: [snapshot] }));
+    }
+    return response.end(JSON.stringify({ data: [{ worker_type: "backup", worker_id: "homelab:vm/100", starttime: snapshot["backup-time"], status: "OK" }] }));
+  });
+  stub.listen(0, "127.0.0.1");
+  await once(stub, "listening");
+  const address = stub.address();
+  assert.ok(address && typeof address !== "string");
+  const previous = process.env.HOMEPLACE_PBS_BACKUPS;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.HOMEPLACE_PBS_BACKUPS;
+    else process.env.HOMEPLACE_PBS_BACKUPS = previous;
+    stub.closeAllConnections();
+    await new Promise<void>((resolve, reject) => stub.close(error => error ? reject(error) : resolve()));
+    await prisma.$disconnect();
+  });
+  await savePbs({ url: `http://127.0.0.1:${address.port}`, tokenId: "fixture!read", tokenSecret: "fixture", verifyTls: false });
+  process.env.HOMEPLACE_PBS_BACKUPS = JSON.stringify([{
+    id: "vm100", label: "VM 100", store: "homelab", namespace: "lan/core", type: "vm", backupId: "100", failureDomain: "same-host", maxAgeHours: 25,
+    task: { node: "localhost", workerType: "backup", workerId: "homelab:vm/100" },
+    components: [{ id: "vault", label: "Vault disk", method: "archive", filename: "drive-scsi1.img.fidx" }],
+  }]);
+  await collectBackups();
+  const query = seen.find(url => url.pathname.endsWith("/snapshots"))?.searchParams;
+  assert.equal(query?.get("ns"), "lan/core");
+  assert.equal(query?.get("backup-id"), "100");
+  const [coverage] = await listBackupReadings(new Date());
+  assert.equal(coverage.reading.lastAttempt?.outcome, "passed");
+  assert.equal(coverage.reading.snapshotState, "fresh");
+  assert.equal(coverage.reading.verification, "passed");
+  assert.equal(coverage.reading.restoreTest, null);
+  assert.equal(JSON.stringify(coverage).includes("private text"), false);
+  const [active] = await listIncidents({ sourceId: "internal:pbs", state: "active" });
+  assert.equal(active.kind, "backup.coverage");
+  denySnapshots = true;
+  await collectBackups();
+  const [unavailable] = await listBackupReadings(new Date());
+  assert.equal(unavailable.reading.snapshotSource, "access-denied");
+  assert.equal(unavailable.reading.snapshotState, "unknown");
+  assert.equal(unavailable.reading.lastSnapshotAt, coverage.reading.lastSnapshotAt);
+  assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "active" }))[0].id, active.id);
+  denySnapshots = false;
+  snapshot.files.push({ filename: "drive-scsi1.img.fidx" });
+  await collectBackups();
+  assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "active" })).length, 0);
+  assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "recovered" }))[0].id, active.id);
 });

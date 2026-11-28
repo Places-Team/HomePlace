@@ -55,3 +55,35 @@ Capacity reports usable bytes and available inodes for a verified mount. A byte 
 With monitoring enabled, HomePlace samples its configured Proxmox and Prometheus integrations every minute after server startup. Proxmox node status and guest status come from their respective inventory APIs. API failure or denied permission marks existing inventory data stale. If an expected guest is missing from successful inventory, its state is unknown. A stopped guest becomes an incident only if it is listed in `HOMEPLACE_EXPECTED_GUESTS`, for example `qemu/100,lxc/203`. Other guests still appear in the availability list.
 
 Prometheus samples `up` and its original scrape timestamp for the node exporter jobs in `HOMEPLACE_NODE_EXPORTER_JOBS`. The default job names are `node,node-exporter,node_exporter`. Use the actual job names from your Prometheus scrape configuration. A failed scrape is evidence about the exporter path. The node itself may still be running. Consecutive observations confirm source failures, while stale or missing observations cannot close an active incident. HomePlace needs an independent observer to alert while its own host is down.
+
+## PBS coverage
+
+Configure the PBS integration in HomePlace settings. Set `HOMEPLACE_PBS_BACKUPS` to a JSON array of up to 20 expectations. Each entry identifies one datastore, optional namespace, backup type and group ID. Use a stable `id` for the same group across restarts. HomePlace reads PBS every ten minutes. The collector reads snapshots and optional task metadata without starting backups, verifying archives or restoring data.
+
+```json
+[
+  {
+    "id": "guest-100",
+    "label": "VM 100",
+    "store": "example-store",
+    "type": "vm",
+    "backupId": "100",
+    "maxAgeHours": 25,
+    "failureDomain": "same-host",
+    "components": [
+      { "id": "system", "label": "System disk", "method": "archive", "filename": "drive-scsi0.img.fidx" },
+      { "id": "vault", "label": "Vault disk", "method": "archive", "filename": "drive-scsi1.img.fidx" },
+      { "id": "database", "label": "Nextcloud PostgreSQL dump", "method": "record" },
+      { "id": "media", "label": "Replaceable media", "method": "excluded" }
+    ]
+  }
+]
+```
+
+Use `archive` for an exact manifest filename. A match confirms that PBS lists the archive. Individual files inside an archive require evidence from a separate check. Use `record` for that evidence, including independently confirmed dumps. Set `recordedAt` to the observed timestamp with an offset, and optionally set `maxAgeHours` on that component. An omitted timestamp leaves its coverage unknown. Add a separate expectation for a separate backup group. A file copy and a database dump may still need coordination for an application-consistent restore.
+
+Set `failureDomain` to `same-host`, `independent`, or `unknown` based on where the backup resides. A separate disk in the same server shares its host failure domain. `restoreTest`, when present, records `{ "at": "2026-11-28T09:00:00Z", "components": ["system"] }` for the components actually restored and checked. PBS verification status comes from the snapshot metadata and does not create a restore record.
+
+An optional `task` names the PBS node and exact worker identifiers, for example `{ "node": "localhost", "workerType": "backup", "workerId": "example-store:vm/100" }`. Confirm the worker identifiers from your task history. PBS may restrict task visibility to the token's own tasks. HomePlace searches the latest 100 matching task rows and reports missing evidence if the exact worker is absent. Raw task messages, credentials and identifiers from task payloads are discarded.
+
+Set `inventoryComplete: true` only when the read token has audit visibility for the configured datastore and namespace. Otherwise an empty response leaves snapshot evidence unknown. A snapshot with an unreadable manifest cannot confirm backup completion or archive coverage.

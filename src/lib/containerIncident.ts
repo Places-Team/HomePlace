@@ -7,13 +7,14 @@ export type ContainerIncidentState = {
 
 export const CONTAINER_DOWN_DELAY_MS = 5 * 60_000;
 
-export type ContainerUptimeSnapshot = { id: string; seconds: number | null; at: number };
+export type ContainerUptimeSnapshot = { id: string; seconds: number | null; at: number; resolution?: number; restarts?: number[] };
 
 /** Docker's list endpoint includes a human-readable uptime, even without inspect access. */
-export function dockerUptimeSeconds(status: string): number | null {
-  if (/^Up less than a second/i.test(status)) return 0;
+export function dockerUptime(status: string): { seconds: number | null; resolution?: number } {
+  if (/^Up less than a second/i.test(status)) return { seconds: 0, resolution: 1 };
+  if (/^Up about a minute\b/i.test(status)) return { seconds: 60, resolution: 60 };
   const match = /^Up (\d+) (second|minute|hour|day|week|month|year)s?/i.exec(status);
-  if (!match) return null;
+  if (!match) return { seconds: null };
   const unitSeconds: Record<string, number> = {
     second: 1,
     minute: 60,
@@ -23,14 +24,23 @@ export function dockerUptimeSeconds(status: string): number | null {
     month: 2592000,
     year: 31536000,
   };
-  return Number(match[1]) * unitSeconds[match[2].toLowerCase()];
+  const resolution = unitSeconds[match[2].toLowerCase()];
+  return { seconds: Number(match[1]) * resolution, resolution };
+}
+
+export function dockerUptimeSeconds(status: string): number | null {
+  return dockerUptime(status).seconds;
 }
 
 /** Detect a restart between probes, where the brief restarting state was missed. */
 export function observedRestart(previous: ContainerUptimeSnapshot | undefined, current: ContainerUptimeSnapshot): boolean {
   if (!previous || current.at - previous.at > 24 * 60 * 60_000) return false;
   if (previous.id !== current.id) return true;
-  return previous.seconds !== null && current.seconds !== null && previous.seconds >= 300 && current.seconds + 120 < previous.seconds;
+  if (previous.seconds === null || current.seconds === null) return false;
+  if (previous.seconds >= 300 && current.seconds + 120 < previous.seconds) return true;
+  const elapsed = (current.at - previous.at) / 1000;
+  return elapsed > 0 && elapsed <= 150 && current.resolution !== undefined &&
+    current.seconds + current.resolution + 15 < previous.seconds + elapsed;
 }
 
 export function nextContainerIncident(

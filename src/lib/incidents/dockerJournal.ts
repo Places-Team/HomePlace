@@ -2,16 +2,21 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../db";
 import type { Container } from "../docker";
-import { dockerUptimeSeconds, nextContainerIncident, observedRestart, type ContainerIncidentState, type ContainerUptimeSnapshot } from "../containerIncident";
+import { dockerUptime, nextContainerIncident, observedRestart, type ContainerIncidentState, type ContainerUptimeSnapshot } from "../containerIncident";
 import { updateSampleProblem } from "./sampleProblems";
 
 export const DOCKER_SOURCE = "internal:docker";
 const UPTIME_KEY = "monitor.containerUptime";
 const MAX_POLL_GAP_MS = 150_000;
+const LOOP_WINDOW_MS = 5 * 60_000;
+const LOOP_THRESHOLD = 3;
+export const DOCKER_LOOP_KIND = "docker.restart-loop";
+export const DOCKER_LOOP_OBSERVATION = "docker.restart-loop-observation";
 const copyLabel = z.string().min(1).max(100).regex(/^[\p{L}\p{N} ._()+-]+$/u);
 const evidence = z.object({
   label: copyLabel, host: copyLabel,
-  status: z.enum(["unhealthy", "stopped", "restarting", "running", "restart-observed", "replaced"]),
+  status: z.enum(["unhealthy", "stopped", "restarting", "running", "restart-observed", "replaced", "restart-loop"]),
+  restartCount: z.number().int().positive().optional(),
 }).strict();
 
 type Snapshot = Pick<Container, "id" | "name" | "hostKey" | "hostLabel" | "state" | "status" | "health">;
@@ -56,10 +61,13 @@ export async function recordDockerPoll(containers: readonly Snapshot[], now = ne
       where: { sourceId: DOCKER_SOURCE, kind: "docker.container", recoveredAt: null }, select: { id: true, resourceId: true },
     });
     const activeByResource = new Map(active.map(row => [row.resourceId, row]));
+    const activeLoops = new Set((await tx.infrastructureIncident.findMany({
+      where: { sourceId: DOCKER_SOURCE, kind: DOCKER_LOOP_KIND, recoveredAt: null }, select: { resourceId: true },
+    })).map(row => row.resourceId));
 
     for (const container of fresh) {
       const key = containerKey(container);
-      const uptime = { id: container.id, seconds: dockerUptimeSeconds(container.status), at: now.getTime() };
+      const uptime = { id: container.id, ...dockerUptime(container.status), at: now.getTime() };
       const status: DockerEvidence["status"] = container.state === "restarting" ? "restarting"
         : container.state !== "running" ? "stopped" : container.health === "unhealthy" ? "unhealthy" : "running";
       const previous = byKey.get(key);
@@ -81,6 +89,28 @@ export async function recordDockerPoll(containers: readonly Snapshot[], now = ne
         kind: "docker.container",
       };
       const existing = activeByResource.get(scope.resourceId);
+      const sameContainer = before?.id === uptime.id;
+      const restarts = sameContainer ? (before.restarts ?? []).filter(time => time >= uptime.at - LOOP_WINDOW_MS && time < uptime.at) : [];
+      if (sameContainer && restart) restarts.push(uptime.at);
+      const loopActive = activeLoops.has(scope.resourceId);
+      const loopStarted = !loopActive && sameContainer && restart && restarts.length >= LOOP_THRESHOLD;
+      const loopEnded = loopActive && !problem && !restart && uptime.seconds !== null && uptime.seconds * 1000 >= LOOP_WINDOW_MS;
+      if (loopStarted || loopEnded) {
+        const eventId = randomUUID();
+        const details: DockerEvidence = {
+          label: label(container.name, "Container"), host: label(container.hostLabel, "Docker"),
+          status: loopStarted ? "restart-loop" : "running",
+          ...(loopStarted ? { restartCount: restarts.length } : {}),
+        };
+        await tx.monitorObservation.create({ data: {
+          sourceId: scope.sourceId, resourceId: scope.resourceId, eventId, kind: DOCKER_LOOP_OBSERVATION,
+          observedAt: now, ingestedAt: now, facts: JSON.stringify(details),
+        } });
+        await updateSampleProblem(tx, {
+          scope: { ...scope, kind: DOCKER_LOOP_KIND }, state: loopStarted ? "problem" : "ok",
+          eventId, observedAt: now, severity: "warn", alertable: true,
+        });
+      }
       if (transition.state.state === "down" || (status === "running" && existing) || restart) {
         const observedStatus = restart ? before && before.id !== uptime.id ? "replaced" : "restart-observed" : status;
         const details: DockerEvidence = { label: label(container.name, "Container"), host: label(container.hostLabel, "Docker"), status: observedStatus };
@@ -90,7 +120,7 @@ export async function recordDockerPoll(containers: readonly Snapshot[], now = ne
           orderBy: { observedAt: "desc" }, select: { facts: true },
         }) : null;
         const eventId = randomUUID();
-        if (last?.facts !== facts) await tx.monitorObservation.create({ data: {
+        if (restart || last?.facts !== facts) await tx.monitorObservation.create({ data: {
           sourceId: scope.sourceId, resourceId: scope.resourceId, eventId, kind: "docker.observation", observedAt: now, ingestedAt: now, facts,
         } });
         if (restart) {
@@ -99,7 +129,8 @@ export async function recordDockerPoll(containers: readonly Snapshot[], now = ne
             recoveredAt: now, occurrences: 1, severity: "info", impact: "unknown",
           } });
           await tx.incidentTransition.create({ data: {
-            incidentId: incident.id, eventId, kind: "restart", observedAt: now, deliveryState: "pending",
+            incidentId: incident.id, eventId, kind: "restart", observedAt: now,
+            deliveryState: loopActive || loopStarted ? "suppressed" : "pending",
           } });
         } else {
           await updateSampleProblem(tx, { scope, state: problem ? "problem" : "ok", eventId, observedAt: now,
@@ -111,7 +142,7 @@ export async function recordDockerPoll(containers: readonly Snapshot[], now = ne
       }
       const values = { ...transition.state, updatedAt: now };
       await tx.alertState.upsert({ where: { itemId: key }, create: { itemId: key, ...values }, update: values });
-      if (container.state === "running") recent[key] = uptime;
+      if (container.state === "running") recent[key] = { ...uptime, restarts };
     }
     const value = JSON.stringify(recent);
     await tx.setting.upsert({ where: { key: UPTIME_KEY }, create: { key: UPTIME_KEY, value }, update: { value } });

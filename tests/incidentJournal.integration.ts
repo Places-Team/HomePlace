@@ -420,6 +420,39 @@ test("Docker API loss is separate from container evidence and ignores the dashbo
   assert.equal((await readIncident(container.id))?.recoveredAt, null);
 });
 
+test("Docker opens one incident for repeated same-container restarts and waits for stable runtime", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const start = Date.parse("2026-11-29T15:00:00Z");
+  const at = (minute: number) => new Date(start + minute * 60_000);
+  const app = { id: "first", name: "restart-loop-fixture", hostKey: "nas", hostLabel: "NAS", state: "running", status: "Up 12 seconds", health: "healthy" };
+  const poll = (minute: number, container = app) => recordDockerPoll([container], at(minute));
+  const resourceId = `container:${createHash("sha256").update(JSON.stringify([app.hostKey, app.name])).digest("hex").slice(0, 24)}`;
+  const loops = async () => (await listIncidents({ sourceId: DOCKER_SOURCE, resourceId })).filter(row => row.kind === "docker.restart-loop");
+  await poll(0);
+  await poll(1, { ...app, status: "Up About a minute" });
+  await poll(2);
+  await poll(3);
+  assert.deepEqual(await loops(), []);
+  await poll(4);
+  await poll(5);
+  const [loop] = await loops();
+  assert.ok(loop);
+  assert.equal((await loops()).length, 1);
+  assert.equal(loop.startedAt.getTime(), at(4).getTime());
+  assert.equal(loop.recoveredAt, null);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: loop.id, kind: "opened", deliveryState: "pending" } }), 1);
+  assert.equal(await prisma.incidentTransition.count({
+    where: { incident: { resourceId }, kind: "restart", observedAt: { gte: at(4) }, deliveryState: "pending" },
+  }), 0);
+  await recordDockerPoll([], at(8));
+  await poll(9, { ...app, id: "replacement", status: "Up 2 minutes" });
+  assert.equal((await loops())[0].recoveredAt, null);
+  await poll(12, { ...app, id: "replacement", status: "Up 5 minutes" });
+  const detail = await readIncident(loop.id);
+  assert.equal(detail?.recoveredAt?.getTime(), at(12).getTime());
+  assert.deepEqual(detail?.timeline.map(row => JSON.parse(row.facts).status), ["restart-loop", "running"]);
+});
+
 test("Docker journals confirmed outages and restarts without treating unknown inventory as recovery", async (t) => {
   t.after(() => prisma.$disconnect());
   const baseline = new Date("2026-11-29T12:00:00Z");

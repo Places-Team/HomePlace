@@ -1,3 +1,4 @@
+import { DOCKER_LOOP_KIND, DOCKER_LOOP_OBSERVATION } from "./dockerJournal";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
@@ -213,6 +214,7 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     : row.kind.startsWith("availability.") ? "availability.sample"
     : row.kind.startsWith("backup.") ? "backup.sample"
     : row.kind === "disk.smart" ? "disk.smart-reading"
+    : row.kind === DOCKER_LOOP_KIND ? DOCKER_LOOP_OBSERVATION
     : row.kind.startsWith("docker.") ? "docker.observation"
     : row.kind === "network.http" ? "network.observation"
     : row.kind === "media.queue" ? "media.queue-observation"

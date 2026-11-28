@@ -146,6 +146,8 @@ Use `HOMEPLACE_DOCKER_IGNORED` for intentional stops, as a comma-separated list 
 
 Docker API availability is tracked per configured host. Two consecutive failed inventory polls open a separate incident. The source status distinguishes unavailable API, access denied, and invalid inventory response. A fresh valid inventory closes the API incident, including an empty inventory. Only a fresh observation of the specific container can close its incident. The separate Containers page can display briefly cached inventory while the endpoint is unavailable.
 
+A restart loop warning opens after three restarts observed for the same container within five minutes. HomePlace compares successive Docker inventory readings and allows for rounded uptime. Container replacement does not count as a restart in the loop. Individual restart events still appear in history, and their separate alerts are suppressed while the loop warning is active. The warning closes when Docker reports the container running for at least five minutes with no failing or starting health check. Missing inventory never closes it. Restarts that leave no visible change between polls can be missed.
+
 ## Disk, mount, and service timelines
 
 Set `HOMEPLACE_INCIDENT_DEPENDENCIES` to a JSON array with up to 32 disk-to-mount mappings. Use the source and resource IDs from the kernel and guest collectors. To include a service, set `httpTargetId` to the ID of its existing HTTP monitor target.

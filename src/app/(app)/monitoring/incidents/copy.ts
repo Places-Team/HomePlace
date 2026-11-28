@@ -40,9 +40,9 @@ const en = {
   smartMetrics: { reallocated: "Reallocated sectors", pending: "Pending sectors", uncorrectable: "Uncorrectable sectors", interfaceErrors: "Interface errors", mediaErrors: "NVMe media errors", errorLogEntries: "NVMe error log entries", temperature: "Temperature", wearPercent: "NVMe endurance used" },
   filesystems: "Filesystems", available: "Available", used: "Used", inodeUsed: "Inodes used", warning: "Warning",
   capacityForecast: "Warning threshold around", capacityTrend: "Free space decreasing by", perDay: "per day",
-  dockerUnavailable: "Container unavailable", dockerRestart: "Container restart detected", dockerRestarts: "Recent container restarts",
+  dockerUnavailable: "Container unavailable", dockerRestart: "Container restart detected", dockerRestarts: "Recent container restarts", dockerRestartLoop: "Repeated container restarts",
   dockerCheck: "Check the container state, health check and recent logs on its Docker host.",
-  dockerStates: { unhealthy: "Health check failed", stopped: "Stopped", restarting: "Restarting", running: "Running", "restart-observed": "Restart observed", replaced: "Container replaced" },
+  dockerStates: { "restart-loop": "Repeated restarts in five minutes", unhealthy: "Health check failed", stopped: "Stopped", restarting: "Restarting", running: "Running", "restart-observed": "Restart observed", replaced: "Container replaced" },
   mountLost: "Expected mount unavailable", capacityLow: "Filesystem capacity low", mountMatched: "Mounted", mountMissing: "Mount missing",
   mountMismatch: "Wrong filesystem", backing: "Backing mount", possibleImpact: "Dependent services", startupRisk: "Services at risk on next start",
   mountCheck: "Check the mount and filesystem identity before writing to this path.",
@@ -129,9 +129,9 @@ const ru: typeof en = {
   smartMetrics: { reallocated: "Переназначенные секторы", pending: "Ожидают переназначения", uncorrectable: "Неисправимые секторы", interfaceErrors: "Ошибки интерфейса", mediaErrors: "Ошибки носителя NVMe", errorLogEntries: "Записи в журнале ошибок NVMe", temperature: "Температура", wearPercent: "Израсходован ресурс NVMe" },
   filesystems: "Файловые системы", available: "Свободно", used: "Занято", inodeUsed: "Занято inode", warning: "Предупреждение",
   capacityForecast: "Порог предупреждения примерно", capacityTrend: "Свободное место сокращается на", perDay: "в сутки",
-  dockerUnavailable: "Контейнер недоступен", dockerRestart: "Обнаружен перезапуск контейнера", dockerRestarts: "Недавние перезапуски контейнеров",
+  dockerUnavailable: "Контейнер недоступен", dockerRestart: "Обнаружен перезапуск контейнера", dockerRestarts: "Недавние перезапуски контейнеров", dockerRestartLoop: "Контейнер перезапускается снова и снова",
   dockerCheck: "Проверьте состояние контейнера, healthcheck и последние записи журнала на хосте Docker.",
-  dockerStates: { unhealthy: "Healthcheck не пройден", stopped: "Остановлен", restarting: "Перезапускается", running: "Работает", "restart-observed": "Замечен перезапуск", replaced: "Контейнер заменён" },
+  dockerStates: { "restart-loop": "Повторные перезапуски за пять минут", unhealthy: "Healthcheck не пройден", stopped: "Остановлен", restarting: "Перезапускается", running: "Работает", "restart-observed": "Замечен перезапуск", replaced: "Контейнер заменён" },
   mountLost: "Ожидаемый диск недоступен", capacityLow: "Мало места в файловой системе", mountMatched: "Смонтировано", mountMissing: "Диск не смонтирован",
   mountMismatch: "Смонтирован другой диск", backing: "Фактическая точка монтирования", possibleImpact: "Зависимые сервисы", startupRisk: "Риск при следующем запуске",
   mountCheck: "Проверьте монтирование и идентификатор файловой системы перед записью в эту папку.",
@@ -210,6 +210,7 @@ export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy
   if (kind === "backup.coverage") return copy.backupIssue;
   if (kind === "disk.smart") return copy.smartRisk;
   if (kind === "docker.container") return copy.dockerUnavailable;
+  if (kind === "docker.restart-loop") return copy.dockerRestartLoop;
   if (kind === "docker.restart") return copy.dockerRestart;
   return copy.loss;
 }

@@ -9,7 +9,7 @@ import { readIncident } from "@/lib/incidents/journal";
 import { decodeFilesystemReading } from "@/lib/incidents/filesystems";
 import { decodeAvailability } from "@/lib/incidents/availability";
 import { decodeBackup } from "@/lib/incidents/backups";
-import { decodeDockerEvidence } from "@/lib/incidents/dockerJournal";
+import { decodeDockerEvidence, DOCKER_LOOP_OBSERVATION } from "@/lib/incidents/dockerJournal";
 import { decodeHttpEvidence } from "@/lib/incidents/httpJournal";
 import { decodeMediaQueueEvidence } from "@/lib/incidents/mediaQueuePolicy";
 import { MEDIA_QUEUE_STALE_MS } from "@/lib/incidents/mediaQueue";
@@ -38,7 +38,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const openingAvailability = incident.openingObservation?.kind === "availability.sample" ? decodeAvailability(incident.openingObservation.facts) : null;
   const openingBackup = incident.openingObservation?.kind === "backup.sample" ? decodeBackup(incident.openingObservation.facts) : null;
   const openingSmart = incident.openingObservation?.kind === "disk.smart-reading" ? decodeSmartReading(incident.openingObservation.facts) : null;
-  const docker = incident.openingObservation?.kind === "docker.observation" ? decodeDockerEvidence(incident.openingObservation.facts) : null;
+  const docker = incident.openingObservation && ["docker.observation", DOCKER_LOOP_OBSERVATION].includes(incident.openingObservation.kind)
+    ? decodeDockerEvidence(incident.openingObservation.facts) : null;
   const http = incident.openingObservation?.kind === "network.observation" ? decodeHttpEvidence(incident.openingObservation.facts) : null;
   const media = incident.openingObservation?.kind === "media.queue-observation" ? decodeMediaQueueEvidence(incident.openingObservation.facts) : null;
   const pressureSignal = pressureSignalForKind(incident.kind);
@@ -196,9 +197,11 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
     if (!reading) return copy.unknown;
     return reading.status ? `${copy.httpStates[reading.kind]} · HTTP ${reading.status}` : copy.httpStates[reading.kind];
   }
-  if (event.kind === "docker.observation") {
+  if (event.kind === "docker.observation" || event.kind === DOCKER_LOOP_OBSERVATION) {
     const reading = decodeDockerEvidence(event.facts);
-    return reading ? copy.dockerStates[reading.status] : copy.unknown;
+    if (!reading) return copy.unknown;
+    const status = copy.dockerStates[reading.status];
+    return reading.restartCount ? `${status} · ${reading.restartCount}` : status;
   }
   if (event.kind === "filesystem.sample") return formatReading(event.facts, copy);
   if (event.kind === "availability.sample") {

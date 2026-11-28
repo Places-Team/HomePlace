@@ -6,6 +6,8 @@ const en = {
   readings: "Monitor readings", noneRisks: "No warnings in the available readings",
   capacityOutlook: "Free space is falling", backupRestoreMissing: "No restore test recorded",
   sourceWarning: "Check data sources", restarted: "Restarted",
+  sourceSilence: "Collector stopped reporting",
+  sourceSilenceCheck: "Check the collector schedule, its latest run, and the connection to HomePlace.",
   temporalLink: "Related in time",
   temporalNote: "Events follow a configured dependency. The cause is unconfirmed.",
   oom: "Process killed by the kernel (OOM)", cgroupOom: "Process killed at its memory group limit",
@@ -87,6 +89,8 @@ const ru: typeof en = {
   readings: "Показания мониторинга", noneRisks: "В полученных показаниях предупреждений нет",
   capacityOutlook: "Свободное место сокращается", backupRestoreMissing: "Проверка восстановления не записана",
   sourceWarning: "Проверьте источники данных", restarted: "Перезапуск",
+  sourceSilence: "Сборщик перестал присылать данные",
+  sourceSilenceCheck: "Проверьте расписание сборщика, результат последнего запуска и соединение с HomePlace.",
   temporalLink: "Связь по времени",
   temporalNote: "События связаны по настроенной зависимости. Причина сбоя не подтверждена.",
   oom: "Ядро завершило процесс из-за нехватки памяти",
@@ -175,6 +179,7 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (kind === "source.heartbeat") return copy.sourceSilence;
   if (isDiskErrorEvent(kind)) return copy.events[kind];
   if (kind === "host.cpu-pressure") return copy.cpuPressure;
   if (kind === "host.io-pressure") return copy.ioPressure;

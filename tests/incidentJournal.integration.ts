@@ -28,11 +28,43 @@ import { collectMediaQueue, MEDIA_QUEUE_SOURCE } from "../src/lib/incidents/medi
 import { saveArr } from "../src/lib/services";
 import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy";
 import type { SourceBatch } from "../src/lib/incidents/observations";
+import { checkSourceHeartbeats } from "../src/lib/incidents/sourceHeartbeat";
 import { collectHostPressure } from "../src/lib/incidents/hostPressure";
 import { pressureSignals } from "../src/lib/incidents/hostPressurePolicy";
 import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
+
+test("collector silence opens one warning and only an accepted batch closes it", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const id = "test-heartbeat";
+  const ids = [id, "not-yet-connected"];
+  const start = Date.parse("2026-11-29T12:00:00Z");
+  const at = (minutes: number) => new Date(start + minutes * 60_000);
+  await prisma.monitorSource.create({ data: { id } });
+  const first: SourceBatch = { checkpoint: "heartbeat1", previousCheckpoint: null, replay: false, observations: [] };
+  await ingestObservations(id, first, at(0));
+  await checkSourceHeartbeats(ids, at(4));
+  assert.deepEqual(await listIncidents({ sourceId: id }), []);
+  await checkSourceHeartbeats(ids, at(5));
+  await checkSourceHeartbeats(ids, at(6));
+  const rows = await listIncidents({ sourceId: id, state: "active" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, "source.heartbeat");
+  assert.equal(rows[0].severity, "warn");
+  await ingestObservations(id, first, at(7));
+  await checkSourceHeartbeats(ids, at(7));
+  assert.equal((await readIncident(rows[0].id))?.recoveredAt, null);
+  await ingestObservations(id, { ...first, checkpoint: "heartbeat2", previousCheckpoint: first.checkpoint }, at(8));
+  await checkSourceHeartbeats(ids, at(9));
+  await checkSourceHeartbeats(ids, at(10));
+  const detail = await readIncident(rows[0].id);
+  assert.equal(detail?.recoveredAt?.getTime(), at(8).getTime());
+  assert.deepEqual(detail?.timeline.map(event => JSON.parse(event.facts).status), ["missing", "receiving"]);
+  assert.deepEqual(await listIncidents({ sourceId: "not-yet-connected" }), []);
+  const transitions = await prisma.incidentTransition.findMany({ where: { incidentId: rows[0].id }, orderBy: { observedAt: "asc" } });
+  assert.deepEqual(transitions.map(row => row.kind), ["opened", "recovered"]);
+});
 
 test("Prometheus host pressure signals recover independently on sustained low readings", async (t) => {
   t.after(() => prisma.$disconnect());

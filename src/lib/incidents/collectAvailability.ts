@@ -4,6 +4,8 @@ import { prometheusAvailability } from "../prometheus";
 import { proxmoxAvailability } from "../proxmox";
 import { publishAvailability } from "./publishAvailability";
 import { collectHostPressure } from "./hostPressure";
+import { monitoringSourceIds } from "./sourceAuth";
+import { checkSourceHeartbeats } from "./sourceHeartbeat";
 import { expectedGuests, prometheusReadings, proxmoxGuestReadings, proxmoxNodeReadings, type AvailabilityReading, type AvailabilitySample } from "./availabilityPolicy";
 
 const POLL_MS = 60_000;
@@ -57,6 +59,8 @@ async function poll() {
   if (running) return;
   running = true;
   try {
+    await checkSourceHeartbeats(monitoringSourceIds(process.env.HOMEPLACE_MONITOR_SOURCES), new Date())
+      .catch(() => console.error("Monitoring source heartbeat check failed"));
     // Read independently; serialize publication to SQLite across integration sources.
     await collectProxmox().catch(() => console.error("Proxmox availability collection failed"));
     await collectPrometheus().catch(() => console.error("Prometheus availability collection failed"));

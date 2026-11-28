@@ -106,6 +106,10 @@ An optional `task` names the PBS node and exact worker identifiers, for example 
 
 Set `inventoryComplete: true` only when the read token has audit visibility for the configured datastore and namespace. Otherwise an empty response leaves snapshot evidence unknown. A snapshot with an unreadable manifest cannot confirm backup completion or archive coverage.
 
+### Collector silence
+
+HomePlace checks configured collector sources each minute. If a source has previously reported and five minutes have passed since its last accepted batch, HomePlace opens one warning. The next accepted batch closes it, even if that batch contains no observations. Retrying an already committed checkpoint does not count as new data. A source that has never reported stays visible under coverage. This warning covers loss of collector delivery and uses the standard incident alert channels and maintenance rules.
+
 ## Incident notifications
 
 Owners and administrators receive incident entries in the web bell. Browser push, enrolled Link devices and configured Telegram delivery follow the notification severity and incident settings. External messages link to the incident and omit infrastructure identifiers. The detail page checks the user's current role. Acknowledging an incident records a shared operator acknowledgement. Muting from the detail page suppresses pending and new notifications for that incident for one hour. The observations stay in its timeline.

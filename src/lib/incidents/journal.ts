@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { isPointIncident, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
+import { recoverSourceHeartbeat, SOURCE_HEARTBEAT_KIND, SOURCE_STALE_MS } from "./sourceHeartbeat";
 import { recordFilesystem } from "./filesystems";
 import { recordAvailability } from "./availability";
 import { recordBackup } from "./backups";
@@ -103,6 +104,7 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
       data: { checkpoint: batch.checkpoint, lastBatchHash: batchHash, lastSuccessAt: source.lastSuccessAt && source.lastSuccessAt > now ? source.lastSuccessAt : now },
     });
     if (changed.count !== 1) throw new CheckpointConflict("Monitoring checkpoint changed");
+    if (!sourceId.startsWith("internal:")) await recoverSourceHeartbeat(tx, sourceId, now);
 
     if (batch.gap) {
       await tx.monitorObservation.create({ data: {
@@ -198,7 +200,7 @@ export async function journalCoverage(now: Date) {
   const gapById = new Map(gaps.map(gap => [gap.sourceId, gap._max.observedAt]));
   return ids.map(id => {
     const lastSuccess = sourceById.get(id) ?? null;
-    return { id, lastSuccess, lastGap: gapById.get(id) ?? null, stale: !lastSuccess || now.getTime() - lastSuccess.getTime() > ALERT_WINDOW_MS };
+    return { id, lastSuccess, lastGap: gapById.get(id) ?? null, stale: !lastSuccess || now.getTime() - lastSuccess.getTime() >= SOURCE_STALE_MS };
   });
 }
 
@@ -214,8 +216,9 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     : row.kind.startsWith("docker.") ? "docker.observation"
     : row.kind === "network.http" ? "network.observation"
     : row.kind === "media.queue" ? "media.queue-observation"
+    : row.kind === SOURCE_HEARTBEAT_KIND ? SOURCE_HEARTBEAT_KIND
     : pressure ? pressure.sampleKind
-    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", ...Object.values(pressureSignals).map(signal => signal.sampleKind), ...OOM_KINDS] };
+    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", SOURCE_HEARTBEAT_KIND, ...Object.values(pressureSignals).map(signal => signal.sampleKind), ...OOM_KINDS] };
   const [recent, legacySmart, linkedSmart, openingObservation, relatedIncidents] = await Promise.all([
     isPointIncident(row.kind) ? [] : prisma.monitorObservation.findMany({
       where: {

@@ -71,7 +71,6 @@ async function pveRequest<T>(cfg: NonNullable<Awaited<ReturnType<typeof proxmoxC
   try {
     const res = await undiciFetch(`${cfg.url}/api2/json${path}`, {
       headers: { authorization: `PVEAPIToken=${cfg.tokenId}=${cfg.tokenSecret}` },
-      cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(8000),
       dispatcher: cfg.verifyTls ? undefined : insecureAgent,

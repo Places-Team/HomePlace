@@ -15,7 +15,7 @@ try {
   }
   const options = { env: { ...process.env, DATABASE_URL }, stdio: "inherit" };
   execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "db", "push", "--skip-generate"], options);
-  execFileSync(process.execPath, ["--import", "tsx", "tests/incidentJournal.integration.ts"], options);
+  execFileSync(process.execPath, ["--require", "./scripts/server-test-preload.cjs", "--import", "tsx", "tests/incidentJournal.integration.ts"], options);
 } finally {
   await rm(root, { recursive: true, force: true });
 }

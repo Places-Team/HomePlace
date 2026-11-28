@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { prisma } from "../src/lib/db";
 import { CheckpointConflict, ingestObservations, journalCoverage, listIncidents, readIncident } from "../src/lib/incidents/journal";
 import { POST } from "../src/app/api/monitoring/sources/[id]/observations/route";
 import type { FilesystemReading } from "../src/lib/incidents/hostSources";
 import { listAvailability } from "../src/lib/incidents/availability";
 import type { AvailabilityReading } from "../src/lib/incidents/availabilityPolicy";
+import { proxmoxAvailability } from "../src/lib/proxmox";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -146,4 +149,38 @@ test("preserves guest evidence during API failure and confirms repeated source p
   await send(5, [["api:guests", api], ["guest:qemu:100", { ...guest, status: "running" }]]);
   assert.equal((await listIncidents({ sourceId, state: "active" })).length, 0);
   assert.equal((await listIncidents({ sourceId, state: "recovered" })).length, 2);
+});
+
+test("Proxmox reads node inventory while reporting denied guest permissions independently", async (t) => {
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/api2/json/nodes") {
+      response.end(JSON.stringify({ data: [{ node: "fixture-node", status: "online" }] }));
+    } else {
+      response.writeHead(403).end("{}");
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const env = {
+    PROXMOX_URL: `http://127.0.0.1:${address.port}`, PROXMOX_TOKEN_ID: "fixture@pve!test",
+    PROXMOX_TOKEN_SECRET: "fixture", PROXMOX_VERIFY_TLS: "false",
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const original = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (original === undefined) delete process.env[key]; else process.env[key] = original; });
+  }
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    await prisma.$disconnect();
+  });
+  const result = await proxmoxAvailability();
+  assert.deepEqual(result, {
+    nodes: { status: "online", data: [{ node: "fixture-node", status: "online" }] },
+    guests: { status: "access-denied" },
+  });
 });

@@ -63,14 +63,35 @@ async function loadState(path) {
   }
 }
 
-async function main([configPath]) {
-  if (!configPath) throw new Error("Provide the path to a collector configuration file");
+async function main([configPath, option]) {
+  if (!configPath || (option !== undefined && option !== "--check")) {
+    throw new Error("Usage: read-linux-journal.mjs <config.json> [--check]");
+  }
   const config = JSON.parse(await readFile(configPath, "utf8"));
   const mounts = config.mounts ?? [];
   validateMounts(mounts);
   const readJournal = config.kernelJournal !== false;
   if (!readJournal && !mounts.length) throw new Error("Configure a journal or at least one mount");
   if (typeof config.sourceId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(config.sourceId)) throw new Error("Invalid monitoring source ID");
+  if (option === "--check") {
+    const entries = readJournal ? readKernelEntries(null, BATCH_SIZE) : [];
+    const recognized = entries.filter(entry => kernelObservation(entry, config.resourceMap ?? {})).length;
+    const readings = await Promise.all(mounts.map(async mount => {
+      const reading = await inspectMount(mount);
+      return {
+        path: reading.path, mountState: reading.mountState, backingMount: reading.backingMount,
+        totalBytes: reading.totalBytes, availableBytes: reading.availableBytes,
+        totalInodes: reading.totalInodes, availableInodes: reading.availableInodes,
+      };
+    }));
+    console.log(JSON.stringify({
+      source: config.sourceId,
+      journal: readJournal ? { recordsChecked: entries.length, recognized } : null,
+      mounts: readings,
+    }));
+    if (readings.some(reading => reading.mountState !== "matched") || (readJournal && !entries.length)) process.exitCode = 1;
+    return;
+  }
   const url = new URL(`/api/monitoring/sources/${config.sourceId}/observations`, config.serverUrl);
   if (url.protocol !== "https:" || url.username || url.password) throw new Error("The monitoring endpoint requires HTTPS");
   const token = (await readFile(config.tokenFile, "utf8")).trim();

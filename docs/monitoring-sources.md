@@ -36,6 +36,8 @@ The same range query includes `node_pressure_cpu_waiting_seconds_total`. CPU PSI
 
 ## Guest mounts and capacity
 
+Before scheduling a collector, run `node scripts/monitoring/read-linux-journal.mjs collector.json --check` on the intended host. It reads the retained journal and configured mounts, reports mount identity and capacity, and exits nonzero if a configured mount cannot be confirmed or no kernel records are readable. The check does not read delivery credentials, write checkpoints, or submit observations.
+
 Run a separate source in each guest whose mount and capacity state you want to track. Use `kernelJournal: false` for a mount-only source. This source needs read access to the mount table and the reported filesystem UUIDs. Configure its own token and state file. A filesystem observation describes the collector's mount namespace, so run it in the guest rather than inside the HomePlace container.
 
 ```json

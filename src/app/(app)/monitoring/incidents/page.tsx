@@ -5,6 +5,7 @@ import { Badge, Card, CardHeader } from "@/components/ui";
 import { canEdit } from "@/lib/auth";
 import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
+import { listAvailability } from "@/lib/incidents/availability";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
@@ -16,9 +17,11 @@ export default async function IncidentJournalPage() {
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);
   const now = new Date();
-  const [active, recovered, coverage, filesystems] = await Promise.all([
+  const [active, recovered, coverage, filesystems, availability] = await Promise.all([
     listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
+    listAvailability(now),
   ]);
+  const availabilityLabels = new Map(availability.map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const sections = [
     { title: d.active, empty: d.noneActive, incidents: active },
     { title: d.recovered, empty: d.noneRecovered, incidents: recovered },
@@ -39,7 +42,9 @@ export default async function IncidentJournalPage() {
                 <li key={incident.id}>
                   <Link href={`/monitoring/incidents/${incident.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="min-w-0">
-                      <div className="break-words text-sm font-medium">{incidentTitle(incident.kind, d)} · {incident.resourceId}</div>
+                      <div className="break-words text-sm font-medium">
+                        {incidentTitle(incident.kind, d)} · {availabilityLabels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
+                      </div>
                       <time dateTime={incident.lastObservedAt.toISOString()} className="text-sm text-muted">{time.format(incident.lastObservedAt)}</time>
                     </div>
                     {incident.status === "recurring" && <Badge tone="warn">{d.recurring} · {incident.occurrences}</Badge>}
@@ -54,6 +59,31 @@ export default async function IncidentJournalPage() {
           ) : <p className="px-4 py-3 text-sm text-muted">{empty}</p>}
         </Card>
       ))}
+      <Card as="section">
+        <CardHeader title={d.availability} />
+        {availability.length ? (
+          <ul className="divide-y divide-line">
+            {availability.map(({ sourceId, resourceId, reading, observedAt, stale }) => {
+              const status = reading.status;
+              const tone = stale ? "warn" : status === "online" || status === "running" ? "ok"
+                : status === "unknown" || (status === "stopped" && reading.target === "guest" && !reading.expected) ? "neutral" : "warn";
+              return (
+                <li key={`${sourceId}/${resourceId}`} className="flex flex-wrap items-start justify-between gap-2 px-4 py-3 text-sm">
+                  <div className="min-w-0 break-words">
+                    <p className="font-medium">{reading.label}</p>
+                    <p className="text-muted">
+                      {d.availabilityKinds[reading.target]}
+                      {reading.target === "guest" && reading.node ? ` · ${reading.node}` : ""}
+                      {" · "}<time dateTime={observedAt.toISOString()}>{time.format(observedAt)}</time>
+                    </p>
+                  </div>
+                  <Badge tone={tone}>{stale ? d.stale : d.availabilityStates[status]}</Badge>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="px-4 py-3 text-sm text-muted">{d.noAvailability}</p>}
+      </Card>
       {filesystems.length > 0 && (
         <Card as="section">
           <CardHeader title={d.filesystems} />

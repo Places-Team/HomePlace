@@ -29,10 +29,30 @@ async function promFetch(path: string, params: Record<string, string>) {
     redirect: "manual",
     signal: AbortSignal.timeout(8000),
   });
-  if (!res.ok) throw new Error(`prometheus HTTP ${res.status}`);
+  if (!res.ok) throw new PrometheusHttpError(res.status);
   const body = await res.json();
   if (body.status !== "success") throw new Error(body.error ?? "prometheus returned an error");
   return body.data;
+}
+
+class PrometheusHttpError extends Error {
+  constructor(readonly status: number) { super(`prometheus HTTP ${status}`); }
+}
+
+export async function prometheusAvailability(selector: string) {
+  if (!(await prometheusConfig())) return null;
+  const query = `${selector} or label_replace(timestamp(${selector}), "homeplace_signal", "scraped-at", "job", ".*")`;
+  try {
+    const data = await promFetch("/api/v1/query", { query });
+    if (data?.resultType !== "vector" || !Array.isArray(data.result)) return { status: "unknown" as const };
+    const samples = data.result.flatMap((row: { metric?: Record<string, string>; value?: [number, string] }) =>
+      row?.metric && Array.isArray(row.value) && row.value.length === 2 ? [{ metric: row.metric, value: Number(row.value[1]) }] : [],
+    );
+    return { status: "online" as const, samples };
+  } catch (error) {
+    if (error instanceof PrometheusHttpError && (error.status === 401 || error.status === 403)) return { status: "access-denied" as const };
+    return { status: "api-unavailable" as const };
+  }
 }
 
 /** Instant query. Returns [] rather than throwing when Prometheus is absent. */

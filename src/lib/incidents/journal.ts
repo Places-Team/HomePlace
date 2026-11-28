@@ -4,6 +4,7 @@ import { prisma } from "../db";
 import { observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
 import { recordFilesystem } from "./filesystems";
+import { recordAvailability } from "./availability";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
@@ -12,7 +13,7 @@ export class CheckpointConflict extends Error {}
 export class UnknownMonitorSource extends Error {}
 
 function facts(event: Observation): string {
-  if (event.kind === "filesystem.sample") return JSON.stringify(event.reading);
+  if (event.kind === "filesystem.sample" || event.kind === "availability.sample") return JSON.stringify(event.reading);
   return JSON.stringify(event.kind === "disk.smart" ? { verdict: event.verdict } : {});
 }
 
@@ -122,11 +123,14 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
         }
         continue;
       }
+      const age = now.getTime() - observedAt.getTime();
+      if (!batch.replay && age >= 0 && age <= ALERT_WINDOW_MS) alertableIds.add(eventId);
+      if (event.kind === "availability.sample") {
+        if (age < -30_000 || !(await recordAvailability(tx, sourceId, event, observedFacts, alertableIds.has(eventId)))) continue;
+      }
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
       if (LINK_KINDS.includes(kind)) resources.add(resourceId);
-      const age = now.getTime() - observedAt.getTime();
-      if (!batch.replay && age >= 0 && age <= ALERT_WINDOW_MS) alertableIds.add(eventId);
       if (event.kind === "filesystem.sample" && age >= -30_000) {
         await recordFilesystem(tx, sourceId, event, observedFacts, alertableIds.has(eventId));
       }
@@ -170,11 +174,13 @@ export async function readIncident(id: string) {
   const row = await prisma.infrastructureIncident.findUnique({ where: { id } });
   if (!row) return null;
   const where = { sourceId: row.sourceId, resourceId: row.resourceId };
+  const timelineKind = row.kind.startsWith("filesystem.") ? "filesystem.sample"
+    : row.kind.startsWith("availability.") ? "availability.sample" : { notIn: ["filesystem.sample", "availability.sample"] };
   const [recent, currentSmart, openingObservation] = await Promise.all([
     prisma.monitorObservation.findMany({
       where: {
         ...where, observedAt: { gte: row.startedAt, lte: row.lastObservedAt }, eventId: { not: row.openingEventId },
-        ...(row.kind.startsWith("filesystem.") ? { kind: "filesystem.sample" } : { kind: { not: "filesystem.sample" } }),
+        kind: timelineKind,
       },
       orderBy: [{ observedAt: "desc" }, { kind: "desc" }, { eventId: "desc" }], take: 49,
     }),

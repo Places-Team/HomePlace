@@ -36,7 +36,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "invalid monitoring credential" }, { status: 401 });
   }
   const batch = sourceBatchSchema.safeParse(await readBody(request));
-  if (!batch.success) return NextResponse.json({ error: "invalid monitoring batch" }, { status: 400 });
+  if (!batch.success || batch.data.observations.some(event => event.kind === "availability.sample")) {
+    return NextResponse.json({ error: "invalid monitoring batch" }, { status: 400 });
+  }
   await prisma.monitorSource.upsert({ where: { id }, create: { id }, update: {} });
   try {
     return NextResponse.json(await ingestObservations(id, batch.data, new Date()));

@@ -4,6 +4,7 @@ import { Badge, Card, CardHeader } from "@/components/ui";
 import { canEdit } from "@/lib/auth";
 import { readIncident } from "@/lib/incidents/journal";
 import { decodeFilesystemReading } from "@/lib/incidents/filesystems";
+import { decodeAvailability } from "@/lib/incidents/availability";
 import { evaluateFilesystem } from "@/lib/incidents/hostSources";
 import { bytes, percent } from "@/lib/format";
 import { pageUser } from "@/lib/pageUser";
@@ -17,7 +18,9 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const d = incidentCopy(user.locale);
   const time = incidentTimeFormat(user.locale);
   const openingReading = incident.openingObservation?.kind === "filesystem.sample" ? decodeFilesystemReading(incident.openingObservation.facts) : null;
-  const nextAction = incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
+  const openingAvailability = incident.openingObservation?.kind === "availability.sample" ? decodeAvailability(incident.openingObservation.facts) : null;
+  const nextAction = openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
+    : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
     [d.source, incident.sourceId], [d.severity, incident.severity === "warn" ? d.warning : d.critical], [d.impact, d.unknown],
     [d.started, time.format(incident.startedAt)], [d.last, time.format(incident.lastObservedAt)],
@@ -33,7 +36,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? incident.resourceId}</h1>
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {openingReading?.path ?? openingAvailability?.label ?? incident.resourceId}</h1>
           <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>
         </div>
       </header>
@@ -47,7 +50,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
         <ol className="divide-y divide-line">
           {incident.timeline.map(event => (
             <li key={event.eventId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
-              <span>{event.kind === "filesystem.sample" ? formatReading(event.facts, d) : d.events[event.kind as keyof typeof d.events] ?? d.unknown}</span>
+              <span>{eventLabel(event, d)}</span>
               <time dateTime={event.observedAt.toISOString()} className="text-muted">{time.format(event.observedAt)}</time>
             </li>
           ))}
@@ -64,6 +67,15 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       </Card>
     </div>
   );
+}
+
+function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typeof incidentCopy>) {
+  if (event.kind === "filesystem.sample") return formatReading(event.facts, copy);
+  if (event.kind === "availability.sample") {
+    const reading = decodeAvailability(event.facts);
+    return reading ? copy.availabilityStates[reading.status] : copy.unknown;
+  }
+  return copy.events[event.kind as keyof typeof copy.events] ?? copy.unknown;
 }
 
 function formatReading(facts: string, copy: ReturnType<typeof incidentCopy>) {

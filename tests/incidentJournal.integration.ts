@@ -5,6 +5,8 @@ import { prisma } from "../src/lib/db";
 import { CheckpointConflict, ingestObservations, journalCoverage, listIncidents, readIncident } from "../src/lib/incidents/journal";
 import { POST } from "../src/app/api/monitoring/sources/[id]/observations/route";
 import type { FilesystemReading } from "../src/lib/incidents/hostSources";
+import { listAvailability } from "../src/lib/incidents/availability";
+import type { AvailabilityReading } from "../src/lib/incidents/availabilityPolicy";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -93,6 +95,10 @@ test("source route authenticates before ingesting and records a retained-journal
   assert.equal((await send("different-source", JSON.stringify(batch))).status, 401);
   assert.equal((await send("test-route", " ".repeat(128 * 1024 + 1))).status, 400);
   assert.equal((await send("test-route", JSON.stringify({ ...batch, raw: "do not store" }))).status, 400);
+  assert.equal((await send("test-route", JSON.stringify({ ...batch, observations: [{
+    kind: "availability.sample", eventId: "untrusted", resourceId: "api:guests", observedAt: new Date().toISOString(),
+    reading: { target: "integration", label: "Proxmox", status: "online" },
+  }] }))).status, 400);
   assert.equal(await prisma.monitorSource.findUnique({ where: { id: "test-route" } }), null);
   assert.equal((await send("test-route", JSON.stringify(batch))).status, 200);
   assert.equal((await send("test-route", JSON.stringify(batch))).status, 200);
@@ -103,4 +109,41 @@ test("source route authenticates before ingesting and records a retained-journal
   assert.equal(covered.stale, false);
   assert.ok(covered.lastGap);
   assert.equal((await journalCoverage(new Date(Date.now() + 360_000)))[0].stale, true);
+});
+
+test("preserves guest evidence during API failure and confirms repeated source problems", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const sourceId = "test-availability";
+  await prisma.monitorSource.create({ data: { id: sourceId } });
+  const send = (step: number, readings: [string, AvailabilityReading][]) => {
+    const observedAt = new Date(now.getTime() + step * 60_000);
+    return ingestObservations(sourceId, {
+      previousCheckpoint: step === 1 ? null : String(step - 1), checkpoint: String(step), replay: false,
+      observations: readings.map(([resourceId, reading]) => ({
+        eventId: `${step}:${resourceId}`, resourceId, observedAt: observedAt.toISOString(), kind: "availability.sample", reading,
+      })),
+    }, observedAt);
+  };
+  const guest = { target: "guest", label: "DockerHub", status: "stopped", expected: true } as const;
+  const api = { target: "integration", label: "Proxmox", status: "online" } as const;
+  const denied = { ...api, status: "access-denied" } as const;
+  await send(1, [["guest:qemu:100", guest], ["api:guests", api]]);
+  await send(2, [["api:guests", denied]]);
+  assert.deepEqual((await listIncidents({ sourceId, state: "active" })).map(row => row.kind), ["availability.guest"]);
+  const stored = (await listAvailability(new Date(now.getTime() + 120_000))).find(row => row.resourceId === "guest:qemu:100");
+  assert.equal(stored?.reading.status, "stopped");
+  assert.equal(stored?.stale, true);
+
+  await send(3, [["api:guests", denied]]);
+  await send(4, [["api:guests", denied]]);
+  const open = await listIncidents({ sourceId, state: "active" });
+  assert.deepEqual(open.map(row => row.kind).sort(), ["availability.guest", "availability.integration"]);
+  const problem = open.find(row => row.kind === "availability.integration");
+  assert.ok(problem);
+  assert.ok((await readIncident(problem.id))?.openingObservation);
+  assert.equal(await prisma.monitorObservation.count({ where: { sourceId, eventId: "4:api:guests" } }), 0);
+
+  await send(5, [["api:guests", api], ["guest:qemu:100", { ...guest, status: "running" }]]);
+  assert.equal((await listIncidents({ sourceId, state: "active" })).length, 0);
+  assert.equal((await listIncidents({ sourceId, state: "recovered" })).length, 2);
 });

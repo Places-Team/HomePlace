@@ -7,5 +7,7 @@ export async function register() {
       "./lib/plantReminders"
     );
     startPlantReminderScheduler();
+    const { startAvailabilityCollector } = await import("./lib/incidents/collectAvailability");
+    startAvailabilityCollector();
   }
 }

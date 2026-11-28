@@ -65,9 +65,9 @@ export type PveStorage = {
  */
 const insecureAgent = new Agent({ connect: { rejectUnauthorized: false } });
 
-async function pve<T>(path: string): Promise<T | null> {
-  const cfg = await proxmoxConfig();
-  if (!cfg) return null;
+type PveQuery<T> = { status: "online"; data: T } | { status: "api-unavailable" | "access-denied" | "unknown" };
+
+async function pveRequest<T>(cfg: NonNullable<Awaited<ReturnType<typeof proxmoxConfig>>>, path: string): Promise<PveQuery<T>> {
   try {
     const res = await fetch(`${cfg.url}/api2/json${path}`, {
       headers: { authorization: `PVEAPIToken=${cfg.tokenId}=${cfg.tokenSecret}` },
@@ -78,15 +78,36 @@ async function pve<T>(path: string): Promise<T | null> {
       dispatcher: cfg.verifyTls ? undefined : insecureAgent,
     });
     if (!res.ok) {
-      console.error(`proxmox ${path}: HTTP ${res.status}`);
-      return null;
+      return { status: res.status === 401 || res.status === 403 ? "access-denied" : "api-unavailable" };
     }
-    const body = await res.json();
-    return body.data as T;
-  } catch (e) {
-    console.error(`proxmox ${path} failed:`, e);
-    return null;
+    const body = await res.json().catch(() => null);
+    return body?.data == null ? { status: "unknown" } : { status: "online", data: body.data as T };
+  } catch {
+    return { status: "api-unavailable" };
   }
+}
+
+async function pve<T>(path: string): Promise<T | null> {
+  const cfg = await proxmoxConfig();
+  if (!cfg) return null;
+  const result = await pveRequest<T>(cfg, path);
+  if (result.status !== "online") console.error(`proxmox ${path}: ${result.status}`);
+  return result.status === "online" ? result.data : null;
+}
+
+export async function proxmoxAvailability() {
+  const cfg = await proxmoxConfig();
+  if (!cfg) return null;
+  const [clusterNodes, clusterGuests] = await Promise.all([
+    pveRequest<Record<string, unknown>[]>(cfg, "/nodes"),
+    pveRequest<Record<string, unknown>[]>(cfg, "/cluster/resources?type=vm"),
+  ]);
+  const inventory = (result: PveQuery<Record<string, unknown>[]>): PveQuery<Record<string, unknown>[]> => {
+    if (result.status !== "online") return result;
+    if (!Array.isArray(result.data) || !result.data.every(row => row && typeof row === "object" && !Array.isArray(row))) return { status: "unknown" };
+    return result;
+  };
+  return { nodes: inventory(clusterNodes), guests: inventory(clusterGuests) };
 }
 
 export async function nodes(): Promise<PveNode[]> {

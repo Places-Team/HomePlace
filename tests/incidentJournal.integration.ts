@@ -28,8 +28,54 @@ import { collectMediaQueue, MEDIA_QUEUE_SOURCE } from "../src/lib/incidents/medi
 import { saveArr } from "../src/lib/services";
 import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy";
 import type { SourceBatch } from "../src/lib/incidents/observations";
+import { collectMemoryPressure, MEMORY_PRESSURE_SOURCE } from "../src/lib/incidents/memoryPressure";
+import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
+
+test("Prometheus pressure opens once, survives missing data and recovers on sustained low pressure", async (t) => {
+  t.after(() => prisma.$disconnect());
+  let mode = "high";
+  let queryShape: { range: number; step: number; expression: string } | undefined;
+  const fixture = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const end = Number(url.searchParams.get("end"));
+    const start = Number(url.searchParams.get("start"));
+    queryShape = { range: end - start, step: Number(url.searchParams.get("step")), expression: url.searchParams.get("query") ?? "" };
+    const values = Array.from({ length: 11 }, (_, i) => [start + i * 60, mode === "high" ? "0.08" : "0.002"]);
+    if (mode === "gap") values.splice(5, 1);
+    response.end(JSON.stringify({ status: "success", data: { resultType: "matrix", result: [{
+      metric: { job: "node", instance: "fixture-psi:9100" }, values,
+    }] } }));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  t.after(async () => { fixture.closeAllConnections(); fixture.close(); await savePrometheus(null); });
+  const address = fixture.address();
+  assert.ok(address && typeof address !== "string");
+  await savePrometheus({ url: `http://127.0.0.1:${address.port}` });
+  const at = (minute: number) => new Date(Date.parse("2026-11-29T11:00:00Z") + minute * 60_000);
+  const collect = (minute: number) => collectMemoryPressure('"node"', at(minute));
+  await collect(0);
+  assert.equal(queryShape?.range, 600);
+  assert.equal(queryShape?.step, 60);
+  assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_memory_stalled_seconds_total/);
+  const [incident] = await listIncidents({ sourceId: MEMORY_PRESSURE_SOURCE, state: "active" });
+  assert.ok(incident);
+  await collect(0);
+  await collect(1);
+  mode = "gap";
+  await collect(5);
+  assert.equal((await readIncident(incident.id))?.lastObservedAt.getTime(), at(1).getTime());
+  mode = "low";
+  await collect(6);
+  mode = "high";
+  await collect(4);
+  const detail = await readIncident(incident.id);
+  assert.equal(detail?.recoveredAt?.getTime(), at(6).getTime());
+  assert.equal(detail?.timeline.length, 2);
+  assert.equal((await listIncidents({ sourceId: MEMORY_PRESSURE_SOURCE })).length, 1);
+});
 
 test("OOM observations survive replay as historical events without implying recovery", async (t) => {
   t.after(() => prisma.$disconnect());

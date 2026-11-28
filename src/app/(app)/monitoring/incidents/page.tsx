@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { notFound } from "next/navigation";
+import { memoryPressureLabels, MEMORY_PRESSURE_SOURCE } from "@/lib/incidents/memoryPressure";
+import { MEMORY_PRESSURE_KIND, MEMORY_PRESSURE_STALE_MS } from "@/lib/incidents/memoryPressurePolicy";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, CardHeader } from "@/components/ui";
 import { canEdit } from "@/lib/auth";
@@ -44,10 +46,11 @@ export default async function IncidentJournalPage() {
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const incidents = [...active, ...recovered];
-  const [dockerLabels, httpLabels, mediaLabels] = await Promise.all([
+  const [dockerLabels, httpLabels, mediaLabels, pressureLabels] = await Promise.all([
     dockerIncidentLabels(incidents.filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId)),
     httpIncidentLabels(incidents.filter(row => row.sourceId === HTTP_SOURCE).map(row => row.openingEventId)),
     mediaIncidentLabels(incidents.filter(row => row.sourceId === MEDIA_QUEUE_SOURCE).map(row => row.openingEventId)),
+    memoryPressureLabels(incidents.filter(row => row.sourceId === MEMORY_PRESSURE_SOURCE).map(row => row.openingEventId)),
   ]);
   const forecastCount = filesystems.filter(row => row.forecast && row.forecast.expectedAt > now.getTime()).length;
   const backupRiskCount = backups.filter(({ reading, stale }) =>
@@ -68,9 +71,10 @@ export default async function IncidentJournalPage() {
         {rows.map(incident => {
           const eventId = incident.openingEventId;
           const observed = incident.status === "observed";
-          const label = observed ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId)
+          const label = observed ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId) ?? pressureLabels.get(eventId)
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
+          const pressureStale = incident.kind === MEMORY_PRESSURE_KIND && now.getTime() - incident.lastObservedAt.getTime() >= MEMORY_PRESSURE_STALE_MS;
           const warning = incident.severity === "warn";
           const restart = incident.kind === "docker.restart";
           const observedAt = incident.recoveredAt ?? incident.lastObservedAt;
@@ -83,7 +87,7 @@ export default async function IncidentJournalPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {observed && <Badge tone={warning ? "warn" : "danger"}>{d.observed}</Badge>}
-                  {!observed && incident.status !== "recovered" && <Badge tone={warning || unconfirmed ? "warn" : "danger"}>{unconfirmed ? d.mediaQueueUnconfirmed : warning ? d.warning : d.critical}</Badge>}
+                  {!observed && incident.status !== "recovered" && <Badge tone={warning || unconfirmed ? "warn" : "danger"}>{pressureStale ? d.pressureUnconfirmed : unconfirmed ? d.mediaQueueUnconfirmed : warning ? d.warning : d.critical}</Badge>}
                   {incident.status === "recurring" && <Badge>{d.recurring} · {incident.occurrences}</Badge>}
                   {incident.status === "recovered" && !restart && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
                   {restart && <Badge>{d.restarted}</Badge>}

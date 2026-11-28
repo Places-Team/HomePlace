@@ -3,6 +3,7 @@ import { settings } from "../config";
 import { prometheusAvailability } from "../prometheus";
 import { proxmoxAvailability } from "../proxmox";
 import { publishAvailability } from "./publishAvailability";
+import { collectMemoryPressure } from "./memoryPressure";
 import { expectedGuests, prometheusReadings, proxmoxGuestReadings, proxmoxNodeReadings, type AvailabilityReading, type AvailabilitySample } from "./availabilityPolicy";
 
 const POLL_MS = 60_000;
@@ -41,12 +42,15 @@ async function collectPrometheus() {
   const jobs = configured.split(",").map(value => value.trim())
     .filter(value => /^[A-Za-z0-9_.-]{1,100}$/.test(value)).slice(0, 20);
   if (!jobs.length) return;
-  const jobPattern = jobs.map(job => job.replaceAll(".", "\\.")).join("|");
-  const result = await prometheusAvailability(`up{job=~${JSON.stringify(jobPattern)}}`);
+  const jobMatcher = JSON.stringify(jobs.map(job => job.replaceAll(".", "\\.")).join("|"));
+  const result = await prometheusAvailability(`up{job=~${jobMatcher}}`);
   if (!result) return;
   const now = new Date();
   const targets = result.status === "online" ? prometheusReadings(result.samples, now) : [];
   await publishAvailability(PROM_SOURCE, [integration("api:prometheus", "Prometheus", result.status), ...targets], now);
+  if (targets.some(target => target.reading.status === "online")) {
+    await collectMemoryPressure(jobMatcher, now).catch(() => console.error("Prometheus memory pressure collection failed"));
+  }
 }
 
 async function poll() {

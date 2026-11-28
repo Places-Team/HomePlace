@@ -8,6 +8,7 @@ import { recordAvailability } from "./availability";
 import { recordBackup } from "./backups";
 import { recordSmartReading, SMART_SOURCE } from "./smartHistory";
 import { relatedDiskIncidents } from "./relatedIncidents";
+import { MEMORY_PRESSURE_KIND } from "./memoryPressurePolicy";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
@@ -212,7 +213,8 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     : row.kind.startsWith("docker.") ? "docker.observation"
     : row.kind === "network.http" ? "network.observation"
     : row.kind === "media.queue" ? "media.queue-observation"
-    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", ...OOM_KINDS] };
+    : row.kind === MEMORY_PRESSURE_KIND ? "host.memory-pressure-sample"
+    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", "host.memory-pressure-sample", ...OOM_KINDS] };
   const [recent, legacySmart, linkedSmart, openingObservation, relatedIncidents] = await Promise.all([
     isOomEvent(row.kind) ? [] : prisma.monitorObservation.findMany({
       where: {

@@ -81,9 +81,9 @@ export async function queryOne(promql: string): Promise<number | null> {
 }
 
 /** Range query, for charts. `minutes` back from now. */
-export async function queryRange(promql: string, minutes: number, points = 120): Promise<Series[]> {
+export async function queryRange(promql: string, minutes: number, points = 120, at = Date.now()): Promise<Series[]> {
   if (!(await prometheusConfig())) return [];
-  const end = Math.floor(Date.now() / 1000);
+  const end = Math.floor(at / 1000);
   const start = end - minutes * 60;
   // Keep the number of points near what the chart can actually draw; a 30-day
   // range at 15s resolution is 170k points nobody will ever see.

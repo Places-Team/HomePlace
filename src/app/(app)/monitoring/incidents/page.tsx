@@ -135,7 +135,7 @@ export default async function IncidentJournalPage() {
         <Card as="section">
           <CardHeader title={d.filesystems} />
           <ul className="divide-y divide-line">
-            {filesystems.map(({ sourceId, resourceId, observedAt, reading, stale, capacity, usedPercent, inodeUsedPercent }) => (
+            {filesystems.map(({ sourceId, resourceId, observedAt, reading, stale, capacity, usedPercent, inodeUsedPercent, forecast }) => (
               <li key={`${sourceId}:${resourceId}`} className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2 px-4 py-3 text-sm">
                 <div className="min-w-0 break-words">
                   <p className="font-medium">{reading.path} · {sourceId}</p>
@@ -149,6 +149,12 @@ export default async function IncidentJournalPage() {
                     <p>{d.available} {bytes(reading.availableBytes)} / {bytes(reading.totalBytes)}{usedPercent !== null && ` · ${d.used} ${percent(usedPercent)}`}</p>
                   ) : <p>{d.available} · {d.missing}</p>}
                   {inodeUsedPercent !== null && <p>{d.inodeUsed} · {percent(inodeUsedPercent)}</p>}
+                  {forecast && forecast.expectedAt > now.getTime() && (
+                    <div className="mt-1">
+                      <p className="text-warn">{d.capacityForecast} <time dateTime={new Date(forecast.expectedAt).toISOString()}>{time.format(forecast.expectedAt)}</time></p>
+                      <p>{d.capacityTrend} {bytes(forecast.bytesPerDay)} {d.perDay}</p>
+                    </div>
+                  )}
                 </div>
                 <Badge tone={stale || capacity === "low" || reading.mountState !== "matched" ? "warn" : "ok"}>
                   {stale ? d.stale : capacity === "low" ? d.warning : mountStateLabel(reading.mountState, d)}

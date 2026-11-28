@@ -19,6 +19,7 @@ import { notificationFeed } from "../src/lib/notifications";
 import { readSmartHistory, SMART_SOURCE } from "../src/lib/incidents/smartHistory";
 import { readSmartCounters, stableDiskId } from "../src/lib/incidents/smartPolicy";
 import { collectSmartReadings } from "../src/lib/smart";
+import { listFilesystemReadings } from "../src/lib/incidents/filesystems";
 
 const sourceId = "test-pve";
 const now = new Date("2026-11-26T18:12:00Z");
@@ -26,6 +27,27 @@ const resourceId = "disk:vault";
 const loss = { eventId: "a", resourceId, kind: "disk.link-lost", observedAt: "2026-11-26T18:10:00.000Z" } as const;
 const recovery = { eventId: "b", resourceId, kind: "disk.link-recovered", observedAt: "2026-11-26T18:10:01.000Z" } as const;
 const smart = { eventId: "c", resourceId, kind: "disk.smart", observedAt: "2026-11-26T18:11:00.000Z", verdict: "passed" } as const;
+
+test("journal shows a forecast from persisted filesystem samples and hides stale readings", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const id = "test-capacity-history";
+  const GiB = 1024 ** 3;
+  const hour = 3_600_000;
+  await prisma.monitorSource.create({ data: { id } });
+  await ingestObservations(id, { previousCheckpoint: null, checkpoint: "forecast", replay: true,
+    observations: Array.from({ length: 31 }, (_, index) => ({
+      kind: "filesystem.sample", eventId: `fs-${index}`, resourceId: "root",
+      observedAt: new Date(now.getTime() + (index - 30) * hour).toISOString(),
+      reading: {
+        path: "/", backingMount: "/", mountState: "matched", totalBytes: 100 * GiB, availableBytes: (45 - index / 2) * GiB,
+        totalInodes: 100, availableInodes: 50, warnAvailableBytes: 20 * GiB, warnUsedPercent: 85, dependents: [], startupDependents: [],
+      },
+    })),
+  }, now);
+  const read = async (at: Date) => (await listFilesystemReadings(at)).find(row => row.sourceId === id);
+  assert.equal((await read(now))?.forecast?.expectedAt, now.getTime() + 30 * hour);
+  assert.equal((await read(new Date(now.getTime() + hour)))?.forecast, null);
+});
 
 test("commits evidence and checkpoints atomically", async (t) => {
   t.after(() => prisma.$disconnect());
@@ -44,14 +66,14 @@ test("commits evidence and checkpoints atomically", async (t) => {
   assert.equal((await listIncidents({ state: "active" })).length, 0);
   assert.equal((await listIncidents({ state: "recovered" }))[0].id, result.id);
   assert.equal((await readIncident(result.id))?.timeline.length, 2);
-  assert.equal(await prisma.monitorObservation.count(), 3);
+  assert.equal(await prisma.monitorObservation.count({ where: { sourceId } }), 3);
 
   await assert.rejects(ingestObservations(sourceId, { ...initial, checkpoint: "stale" }, now), CheckpointConflict);
   const broken = { previousCheckpoint: "c2", checkpoint: "c3", replay: false, observations: [
     { ...loss, eventId: "d" }, { ...loss, observedAt: recovery.observedAt },
   ] };
   await assert.rejects(ingestObservations(sourceId, broken, now), CheckpointConflict);
-  assert.equal(await prisma.monitorObservation.count(), 3);
+  assert.equal(await prisma.monitorObservation.count({ where: { sourceId } }), 3);
   assert.equal((await prisma.monitorSource.findUniqueOrThrow({ where: { id: sourceId } })).checkpoint, "c2");
   assert.equal(await prisma.incidentTransition.count({ where: { deliveryState: "pending" } }), 0);
 });

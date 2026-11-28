@@ -67,7 +67,8 @@ export default async function IncidentJournalPage() {
       <ul className="divide-y divide-line">
         {rows.map(incident => {
           const eventId = incident.openingEventId;
-          const label = dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId)
+          const observed = incident.status === "observed";
+          const label = observed ? incident.sourceId : dockerLabels.get(eventId) ?? httpLabels.get(eventId) ?? mediaLabels.get(eventId)
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
           const warning = incident.severity === "warn";
@@ -81,7 +82,8 @@ export default async function IncidentJournalPage() {
                   <time dateTime={observedAt.toISOString()} className="text-sm text-muted">{time.format(observedAt)}</time>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {incident.status !== "recovered" && <Badge tone={warning || unconfirmed ? "warn" : "danger"}>{unconfirmed ? d.mediaQueueUnconfirmed : warning ? d.warning : d.critical}</Badge>}
+                  {observed && <Badge tone={warning ? "warn" : "danger"}>{d.observed}</Badge>}
+                  {!observed && incident.status !== "recovered" && <Badge tone={warning || unconfirmed ? "warn" : "danger"}>{unconfirmed ? d.mediaQueueUnconfirmed : warning ? d.warning : d.critical}</Badge>}
                   {incident.status === "recurring" && <Badge>{d.recurring} · {incident.occurrences}</Badge>}
                   {incident.status === "recovered" && !restart && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
                   {restart && <Badge>{d.restarted}</Badge>}

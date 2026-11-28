@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
+import { isOomEvent, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
 import { recordFilesystem } from "./filesystems";
 import { recordAvailability } from "./availability";
@@ -135,6 +135,13 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
       if (event.kind === "disk.smart-reading" && (age < -30_000 || !(await recordSmartReading(tx, sourceId, event, observedFacts, alertableIds.has(eventId))))) continue;
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
+      if (isOomEvent(kind)) {
+        await tx.infrastructureIncident.create({ data: {
+          sourceId, resourceId, kind, openingEventId: eventId, startedAt: observedAt, lastObservedAt: observedAt,
+          // Use the historical bucket for point events. There is no recovery observation.
+          recoveredAt: observedAt, occurrences: 1, severity: kind === "host.oom" ? "error" : "warn", impact: "unknown",
+        } });
+      }
       if (LINK_KINDS.includes(kind)) resources.add(resourceId);
       if (event.kind === "filesystem.sample" && age >= -30_000) {
         await recordFilesystem(tx, sourceId, event, observedFacts, alertableIds.has(eventId));
@@ -147,8 +154,8 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
 
 export type IncidentQuery = { sourceId?: string; resourceId?: string; limit?: number; state?: "active" | "recovered" };
 
-function summarize<T extends { recoveredAt: Date | null; occurrences: number }>(incident: T) {
-  const status = incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
+function summarize<T extends { kind: string; recoveredAt: Date | null; occurrences: number }>(incident: T) {
+  const status = isOomEvent(incident.kind) ? "observed" : incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
   return { ...incident, status };
 }
 
@@ -186,9 +193,9 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     : row.kind.startsWith("docker.") ? "docker.observation"
     : row.kind === "network.http" ? "network.observation"
     : row.kind === "media.queue" ? "media.queue-observation"
-    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation"] };
+    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", ...OOM_KINDS] };
   const [recent, legacySmart, linkedSmart, openingObservation, relatedIncidents] = await Promise.all([
-    prisma.monitorObservation.findMany({
+    isOomEvent(row.kind) ? [] : prisma.monitorObservation.findMany({
       where: {
         ...where, observedAt: { gte: row.startedAt, lte: row.lastObservedAt }, eventId: { not: row.openingEventId },
         kind: timelineKind,

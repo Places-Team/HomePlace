@@ -7,6 +7,11 @@ import { smartFlagsSchema, smartReadingSchema } from "./smartPolicy";
 const resourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
 const cursor = z.string().regex(/^[A-Za-z0-9._:;=+-]{1,512}$/);
 const base = { eventId: cursor, resourceId, observedAt: z.string().datetime({ offset: true }) };
+export const OOM_KINDS = ["host.oom", "host.cgroup-oom"] as const;
+
+export function isOomEvent(kind: string): kind is typeof OOM_KINDS[number] {
+  return kind === OOM_KINDS[0] || kind === OOM_KINDS[1];
+}
 
 export const observationSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("disk.link-lost") }).strict(),
@@ -16,6 +21,7 @@ export const observationSchema = z.discriminatedUnion("kind", [
   z.object({ ...base, kind: z.literal("filesystem.sample"), reading: filesystemReadingSchema }).strict(),
   z.object({ ...base, kind: z.literal("availability.sample"), reading: availabilityReadingSchema }).strict(),
   z.object({ ...base, kind: z.literal("backup.sample"), reading: backupReadingSchema }).strict(),
+  z.object({ ...base, kind: z.enum(OOM_KINDS), resourceId: z.literal("memory") }).strict(),
   z.object({ ...base, kind: z.enum(["disk.controller-reset", "disk.read-error", "disk.write-error", "disk.filesystem-error", "disk.read-only"]) }).strict(),
 ]);
 

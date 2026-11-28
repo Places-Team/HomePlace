@@ -1,6 +1,6 @@
 # Retained Linux kernel observations
 
-HomePlace accepts typed observations from a source with its own credential. The reader walks the retained kernel journal with a cursor and submits only recognized disk evidence. It sends no raw kernel messages. Use read access to the journal on the machine that generated the events, such as the Proxmox host for SATA events on a physical disk. A guest kernel journal provides a different view.
+HomePlace accepts typed observations from a source with its own credential. The reader walks the retained kernel journal with a cursor and submits recognized disk and memory events. It sends no raw kernel messages. Use read access to the journal on the machine that generated the events, such as the Proxmox host for SATA events on a physical disk. A guest kernel journal provides a different view.
 
 Set `HOMEPLACE_MONITOR_SOURCES` to a JSON object mapping source IDs to lowercase SHA-256 digests of their tokens. A token is 32 random bytes encoded as unpadded base64url. Store the original token in a file readable only by the collector. Schedule a single invocation at a time and use a private directory for the persistent state file.
 
@@ -21,6 +21,8 @@ The reader requires Node.js 20.10 or later and `journalctl` with forward `--line
 Verify the mapping on the source host before enabling collection. Review it after hardware or enumeration changes. Add explicit resource mappings for device-name messages when needed. The reader posts up to 100 entries per invocation and resumes in order. If a response is lost, it retries the persisted batch with the same checkpoint. If retention removes the cursor, it records a gap and starts from the oldest retained entry. If local state is lost while HomePlace still has the checkpoint, restore local state or provision a new source identity. Historical replay preserves incident evidence and suppresses new alerts for those observations.
 
 This collector records SATA link, controller reset, read/write, and supported ext4 observations. A user-visible incident is currently projected for a SATA loss and recovery. Other evidence is retained for subsequent journal projections. A successful SMART test does not erase a recorded SATA outage.
+
+The journal also records completed process kills reported by the kernel as `Out of memory: Killed process` or `Memory cgroup out of memory: Killed process`. These appear in Recent activity as single observations with their time and Linux journal source. The collector omits process names, PIDs, cgroup paths, and preliminary OOM diagnostics. This signal records the kernel action. Service impact and recovery require separate evidence. OOM observations are currently history only and do not send notifications.
 
 ## Guest mounts and capacity
 

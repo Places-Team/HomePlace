@@ -6,6 +6,10 @@ const en = {
   sourceWarning: "Check data sources", restarted: "Restarted",
   temporalLink: "Related in time",
   temporalNote: "Events follow a configured dependency. The cause is unconfirmed.",
+  oom: "Process killed by the kernel (OOM)", cgroupOom: "Process killed at its memory group limit",
+  oomCheck: "Review memory pressure and swap activity on this host around the event.",
+  cgroupOomCheck: "Review the affected container or service and its memory limit.",
+  observed: "Recorded",
   coverage: "Source coverage", noSource: "No kernel journal source configured",
   noSourceHint: "Short outages between polls may go unnoticed.", missing: "No data", current: "Receiving data",
   stale: "Stale data", lastGap: "Last journal gap", lastSuccess: "Last received", noneActive: "No recorded active problems",
@@ -69,6 +73,11 @@ const ru: typeof en = {
   sourceWarning: "Проверьте источники данных", restarted: "Перезапуск",
   temporalLink: "Связь по времени",
   temporalNote: "События связаны по настроенной зависимости. Причина сбоя не подтверждена.",
+  oom: "Ядро завершило процесс из-за нехватки памяти",
+  cgroupOom: "Процесс завершён по лимиту памяти группы",
+  oomCheck: "Проверьте нагрузку на память и активность swap на хосте в момент события.",
+  cgroupOomCheck: "Проверьте затронутый контейнер или сервис и его лимит памяти.",
+  observed: "Зафиксировано",
   coverage: "Источники данных", noSource: "Источник журнала ядра не настроен",
   noSourceHint: "Краткие сбои между опросами могут остаться незамеченными.", missing: "Нет данных", current: "Источник отвечает",
   stale: "Данные устарели", lastGap: "Последний пробел в журнале", lastSuccess: "Последние данные", noneActive: "Активных проблем в журнале нет",
@@ -136,6 +145,8 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (kind === "host.oom") return copy.oom;
+  if (kind === "host.cgroup-oom") return copy.cgroupOom;
   if (kind === "filesystem.mount") return copy.mountLost;
   if (kind === "filesystem.capacity") return copy.capacityLow;
   if (kind === "availability.integration") return copy.sourceFailed;

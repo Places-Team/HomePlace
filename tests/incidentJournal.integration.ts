@@ -27,8 +27,35 @@ import { decodeHttpEvidence, HTTP_SOURCE, recordHttpIncident } from "../src/lib/
 import { collectMediaQueue, MEDIA_QUEUE_SOURCE } from "../src/lib/incidents/mediaQueue";
 import { saveArr } from "../src/lib/services";
 import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy";
+import type { SourceBatch } from "../src/lib/incidents/observations";
 
 const sourceId = "test-pve";
+
+test("OOM observations survive replay as historical events without implying recovery", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const sourceId = "test-kernel-memory";
+  const at = new Date("2026-11-28T08:00:00Z");
+  await prisma.monitorSource.create({ data: { id: sourceId } });
+  const batch: SourceBatch = { checkpoint: "test-oom", previousCheckpoint: null, replay: true, observations: [
+    { kind: "host.oom", resourceId: "memory", eventId: "oom:1", observedAt: at.toISOString() },
+    { kind: "host.cgroup-oom", resourceId: "memory", eventId: "oom:2", observedAt: at.toISOString() },
+    { kind: "host.oom", resourceId: "memory", eventId: "oom:3", observedAt: at.toISOString() },
+  ] };
+  assert.equal((await ingestObservations(sourceId, batch, at)).inserted, 3);
+  assert.equal((await ingestObservations(sourceId, batch, at)).inserted, 0);
+  assert.equal((await ingestObservations(sourceId, { ...batch, checkpoint: "test-oom-next", previousCheckpoint: batch.checkpoint }, at)).inserted, 0);
+  assert.deepEqual(await listIncidents({ sourceId, state: "active" }), []);
+  const history = await listIncidents({ sourceId, state: "recovered" });
+  assert.deepEqual(history.map(row => row.kind).sort(), ["host.cgroup-oom", "host.oom", "host.oom"]);
+  for (const event of history) {
+    assert.equal(event.status, "observed");
+    assert.equal(event.impact, "unknown");
+    assert.equal(event.recoveryEventId, null);
+    const detail = await readIncident(event.id);
+    assert.deepEqual(detail?.timeline.map(row => [row.kind, row.facts]), [[event.kind, "{}"]]);
+  }
+  assert.equal(await prisma.incidentTransition.count({ where: { incident: { sourceId } } }), 0);
+});
 
 test("disk history includes only configured downstream incidents in sequence", async (t) => {
   t.after(() => prisma.$disconnect());

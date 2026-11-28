@@ -20,12 +20,17 @@ export function kernelObservation(entry, map) {
   if (entry._TRANSPORT !== "kernel" || typeof entry.MESSAGE !== "string" ||
       typeof entry.__CURSOR !== "string" || !CURSOR.test(entry.__CURSOR) ||
       typeof entry.__REALTIME_TIMESTAMP !== "string" || !/^\d{1,17}$/.test(entry.__REALTIME_TIMESTAMP)) return null;
+  const observedAt = new Date(Math.trunc(Number(entry.__REALTIME_TIMESTAMP) / 1000)).toISOString();
+  const oom = /^(Out of memory|Memory cgroup out of memory): Killed process \d+\b/.exec(entry.MESSAGE);
+  if (oom) {
+    const kind = oom[1] === "Out of memory" ? "host.oom" : "host.cgroup-oom";
+    return { eventId: entry.__CURSOR, resourceId: "memory", observedAt, kind };
+  }
   for (const [pattern, kind] of KERNEL_RULES) {
     const match = pattern.exec(entry.MESSAGE);
     if (!match || !Object.hasOwn(map, match[1])) continue;
     const resourceId = map[match[1]];
     if (typeof resourceId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(resourceId)) continue;
-    const observedAt = new Date(Math.trunc(Number(entry.__REALTIME_TIMESTAMP) / 1000)).toISOString();
     return { eventId: entry.__CURSOR, resourceId, observedAt, kind };
   }
   return null;

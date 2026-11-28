@@ -1,5 +1,5 @@
 import "server-only";
-import { Agent } from "undici";
+import { Agent, fetch as undiciFetch } from "undici";
 import { proxmoxConfig } from "./integrations";
 
 /**
@@ -69,19 +69,18 @@ type PveQuery<T> = { status: "online"; data: T } | { status: "api-unavailable" |
 
 async function pveRequest<T>(cfg: NonNullable<Awaited<ReturnType<typeof proxmoxConfig>>>, path: string): Promise<PveQuery<T>> {
   try {
-    const res = await fetch(`${cfg.url}/api2/json${path}`, {
+    const res = await undiciFetch(`${cfg.url}/api2/json${path}`, {
       headers: { authorization: `PVEAPIToken=${cfg.tokenId}=${cfg.tokenSecret}` },
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(8000),
-      // @ts-expect-error — undici's dispatcher option is not in the DOM types.
       dispatcher: cfg.verifyTls ? undefined : insecureAgent,
     });
     if (!res.ok) {
       return { status: res.status === 401 || res.status === 403 ? "access-denied" : "api-unavailable" };
     }
-    const body = await res.json().catch(() => null);
-    return body?.data == null ? { status: "unknown" } : { status: "online", data: body.data as T };
+    const body = await res.json().catch(() => null) as { data?: T } | null;
+    return body?.data == null ? { status: "unknown" } : { status: "online", data: body.data };
   } catch {
     return { status: "api-unavailable" };
   }

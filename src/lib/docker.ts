@@ -73,6 +73,39 @@ async function dockerFetch(host: DockerHost, path: string, init?: RequestInit, t
 
 const containerListCache = new Map<string, { at: number; containers: Container[] }>();
 const CONTAINER_LIST_STALE_MS = 2 * 60 * 1000;
+export type DockerInventory =
+  | { host: DockerHost; status: "online"; containers: Container[] }
+  | { host: DockerHost; status: "access-denied" | "api-unavailable" | "invalid-response" };
+
+async function readInventory(host: DockerHost): Promise<DockerInventory> {
+  let status: Exclude<DockerInventory, { status: "online" }>["status"] = "api-unavailable";
+  for (const timeout of [6000, 10000]) {
+    status = "api-unavailable";
+    try {
+      const response = await dockerFetch(host, "/containers/json?all=1", undefined, timeout);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 401 || response.status === 403) return { host, status: "access-denied" };
+        continue;
+      }
+      status = "invalid-response";
+      const raw: unknown = await response.json();
+      if (!Array.isArray(raw) || !raw.every(row => row && typeof row.Id === "string" &&
+          typeof row.State === "string" && typeof row.Status === "string")) continue;
+      const containers = (raw as RawContainer[]).map(container => toContainer(container, host));
+      containerListCache.set(host.key, { at: Date.now(), containers });
+      return { host, status: "online", containers };
+    } catch (error) {
+      if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) status = "api-unavailable";
+    }
+  }
+  return { host, status };
+}
+
+export async function dockerInventory(hostKey?: string): Promise<DockerInventory[]> {
+  const hosts = (await resolvedDockerHosts()).filter(host => !hostKey || host.key === hostKey);
+  return Promise.all(hosts.map(readInventory));
+}
 
 /**
  * Containers a tile can be attached to.
@@ -83,45 +116,12 @@ const CONTAINER_LIST_STALE_MS = 2 * 60 * 1000;
  *   homeplace.hide = "true"
  */
 export async function listContainers(hostKey?: string, { allowCached = true } = {}): Promise<Container[]> {
-  const hosts = (await resolvedDockerHosts()).filter((h) => !hostKey || h.key === hostKey);
-  const results = await Promise.allSettled(
-    hosts.map(async (host) => {
-      let lastError: unknown;
-
-      // A stats sweep can briefly keep a small socket proxy busy. Retry the
-      // cheap, read-only list request once instead of presenting that pause as
-      // an empty Docker host.
-      for (const timeoutMs of [6000, 10000]) {
-        try {
-          const res = await dockerFetch(host, "/containers/json?all=1", undefined, timeoutMs);
-          if (!res.ok) throw new Error(`docker ${host.key}: HTTP ${res.status}`);
-          const raw = (await res.json()) as RawContainer[];
-          const containers = raw.map((c) => toContainer(c, host));
-          containerListCache.set(host.key, { at: Date.now(), containers });
-          return containers;
-        } catch (error) {
-          lastError = error;
-        }
-      }
-
-      // Keep a transient timeout from making every container disappear. The
-      // fallback expires quickly so a real outage remains visible.
-      const cached = containerListCache.get(host.key);
-      if (allowCached && cached && Date.now() - cached.at <= CONTAINER_LIST_STALE_MS) {
-        console.warn(`container listing temporarily failed for ${host.key}; using recent data`, lastError);
-        return cached.containers;
-      }
-
-      throw lastError;
-    })
-  );
-
-  const out: Container[] = [];
-  for (const r of results) {
-    if (r.status === "fulfilled") out.push(...r.value);
-    else console.error("container listing failed:", r.reason);
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  const results = await dockerInventory(hostKey);
+  return results.flatMap(result => {
+    if (result.status === "online") return result.containers;
+    const cached = containerListCache.get(result.host.key);
+    return allowCached && cached && Date.now() - cached.at <= CONTAINER_LIST_STALE_MS ? cached.containers : [];
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function toContainer(c: RawContainer, host: DockerHost): Container {

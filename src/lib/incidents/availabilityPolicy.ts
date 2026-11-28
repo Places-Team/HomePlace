@@ -11,6 +11,7 @@ const node = label.optional();
 
 export const availabilityReadingSchema = z.discriminatedUnion("target", [
   z.object({ target: z.literal("integration"), label, status: z.enum(["online", "api-unavailable", "access-denied", "unknown"]) }).strict(),
+  z.object({ target: z.literal("docker-api"), label, status: z.enum(["online", "api-unavailable", "access-denied", "invalid-response"]) }).strict(),
   z.object({ target: z.literal("node"), label, status: z.enum(["online", "offline", "unknown"]) }).strict(),
   z.object({ target: z.literal("guest"), label, node, status: z.enum(["running", "stopped", "unknown"]), expected: z.boolean() }).strict(),
   z.object({ target: z.literal("exporter"), label, status: z.enum(["online", "scrape-failed", "unknown"]) }).strict(),
@@ -21,10 +22,14 @@ export type AvailabilitySample = { resourceId: string; reading: AvailabilityRead
 export function evaluateAvailability(reading: AvailabilityReading): "ok" | "problem" | "unknown" {
   switch (reading.status) {
     case "online": case "running": return "ok";
-    case "offline": case "api-unavailable": case "access-denied": case "scrape-failed": return "problem";
+    case "offline": case "api-unavailable": case "access-denied": case "scrape-failed": case "invalid-response": return "problem";
     case "stopped": return reading.expected ? "problem" : "unknown";
     default: return "unknown";
   }
+}
+
+export function dockerAvailabilityReading(key: string, name: string, status: Extract<AvailabilityReading, { target: "docker-api" }>["status"]): AvailabilitySample {
+  return { resourceId: `docker-api:${hash(key)}`, reading: { target: "docker-api", label: safeName(name, "Docker"), status } };
 }
 
 export function expectedGuests(value = "") {

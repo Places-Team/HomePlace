@@ -25,8 +25,9 @@ const en = {
   sourceFailed: "Monitoring source failed", exporterFailed: "Exporter scrape failed", nodeOffline: "Proxmox node offline", guestStopped: "Expected guest stopped",
   availabilityCheck: "Check the source response and verify the target from a separate observation point.",
   guestCheck: "Check the guest state and its last tasks in Proxmox.",
-  availabilityKinds: { integration: "API", node: "Proxmox node", guest: "Guest", exporter: "Exporter" },
-  availabilityStates: { online: "Responding", offline: "Offline", running: "Running", stopped: "Stopped", unknown: "No data", "api-unavailable": "API unavailable", "access-denied": "Access denied", "scrape-failed": "Scrape failed" },
+  availabilityKinds: { integration: "API", node: "Proxmox node", guest: "Guest", exporter: "Exporter", "docker-api": "Docker API" },
+  availabilityStates: { online: "Responding", offline: "Offline", running: "Running", stopped: "Stopped", unknown: "No data", "api-unavailable": "API unavailable", "access-denied": "Access denied", "scrape-failed": "Scrape failed", "invalid-response": "Invalid response" },
+  dockerApiIssue: "Docker API check failed",
   backups: "Backup coverage", noBackups: "No backup coverage readings", backupIssue: "Backup coverage risk",
   backupCheck: "Review the configured backup scope, latest task, PBS verification and restore evidence.",
   backupSnapshot: "Last confirmed snapshot", backupAge: "Snapshot age", backupCadence: "Maximum age", backupAttempt: "Last attempt", backupVerify: "PBS verification",
@@ -73,8 +74,9 @@ const ru: typeof en = {
   sourceFailed: "Сбой источника мониторинга", exporterFailed: "Экспортёр не ответил", nodeOffline: "Узел Proxmox недоступен", guestStopped: "Остановлена ожидаемая VM или LXC",
   availabilityCheck: "Проверьте ответ источника и доступность цели из независимой точки наблюдения.",
   guestCheck: "Проверьте состояние и последние задачи гостевой системы в Proxmox.",
-  availabilityKinds: { integration: "API", node: "Узел Proxmox", guest: "VM / LXC", exporter: "Экспортёр" },
-  availabilityStates: { online: "Отвечает", offline: "Недоступен", running: "Работает", stopped: "Остановлено", unknown: "Нет данных", "api-unavailable": "API недоступен", "access-denied": "Доступ запрещён", "scrape-failed": "Ошибка сбора метрик" },
+  availabilityKinds: { integration: "API", node: "Узел Proxmox", guest: "VM / LXC", exporter: "Экспортёр", "docker-api": "Docker API" },
+  availabilityStates: { online: "Отвечает", offline: "Недоступен", running: "Работает", stopped: "Остановлено", unknown: "Нет данных", "api-unavailable": "API недоступен", "access-denied": "Доступ запрещён", "scrape-failed": "Ошибка сбора метрик", "invalid-response": "Некорректный ответ" },
+  dockerApiIssue: "Сбой проверки Docker API",
   backups: "Покрытие резервными копиями", noBackups: "Нет данных о резервных копиях", backupIssue: "Риск для резервной копии",
   backupCheck: "Проверьте состав копии, последнюю задачу, результат проверки PBS и данные о пробном восстановлении.",
   backupSnapshot: "Последняя подтверждённая копия", backupAge: "Возраст копии", backupCadence: "Допустимый возраст", backupAttempt: "Последняя попытка", backupVerify: "Проверка PBS",
@@ -109,6 +111,7 @@ export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy
   if (kind === "filesystem.mount") return copy.mountLost;
   if (kind === "filesystem.capacity") return copy.capacityLow;
   if (kind === "availability.integration") return copy.sourceFailed;
+  if (kind === "availability.docker-api") return copy.dockerApiIssue;
   if (kind === "availability.exporter") return copy.exporterFailed;
   if (kind === "availability.node") return copy.nodeOffline;
   if (kind === "availability.guest") return copy.guestStopped;

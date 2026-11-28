@@ -25,9 +25,12 @@ export async function recordAvailability(tx: Prisma.TransactionClient, sourceId:
 
   const reading = event.reading;
   let state = evaluateAvailability(reading);
-  if (state === "problem" && (reading.target === "exporter" || reading.target === "integration")) {
+  if (state === "problem" && (reading.target === "exporter" || reading.target === "integration" || reading.target === "docker-api")) {
     const preceding = previous ? decodeAvailability(previous.facts) : null;
-    const confirmed = previous && preceding?.status === reading.status && observedAt.getTime() - previous.observedAt.getTime() < AVAILABILITY_STALE_MS;
+    const repeated = reading.target === "docker-api"
+      ? preceding?.target === "docker-api" && evaluateAvailability(preceding) === "problem"
+      : preceding?.status === reading.status;
+    const confirmed = previous && repeated && observedAt.getTime() - previous.observedAt.getTime() < AVAILABILITY_STALE_MS;
     if (!confirmed) state = "unknown";
   }
   const changedIncident = await updateSampleProblem(tx, {

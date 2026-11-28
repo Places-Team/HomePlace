@@ -44,7 +44,7 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
       continue;
     }
 
-    const docker = incident.kind.startsWith("docker.");
+    const docker = incident.kind.startsWith("docker.") || incident.kind === "availability.docker-api";
     let channels = remainingChannels(transition.channelsLeft, docker);
     let quiet = false;
     try {

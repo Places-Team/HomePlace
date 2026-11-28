@@ -11,6 +11,7 @@ test("only an explicitly expected guest opens a stopped-VM incident", () => {
   ], new Set(["qemu/100"]));
   assert.equal(evaluateAvailability(guests[0].reading), "problem");
   assert.equal(evaluateAvailability(guests[1].reading), "unknown");
+  assert.equal(guests[0].reading.target, "guest");
   assert.equal(evaluateAvailability({ ...guests[0].reading, status: "unknown" }), "unknown");
 });
 

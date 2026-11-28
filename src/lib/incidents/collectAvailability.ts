@@ -1,10 +1,8 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
 import { settings } from "../config";
-import { prisma } from "../db";
 import { prometheusAvailability } from "../prometheus";
 import { proxmoxAvailability } from "../proxmox";
-import { ingestObservations } from "./journal";
+import { publishAvailability } from "./publishAvailability";
 import { expectedGuests, prometheusReadings, proxmoxGuestReadings, proxmoxNodeReadings, type AvailabilityReading, type AvailabilitySample } from "./availabilityPolicy";
 
 const POLL_MS = 60_000;
@@ -19,20 +17,6 @@ function integration(resourceId: string, label: string, status: IntegrationStatu
   return { resourceId, reading: { target: "integration", label, status } };
 }
 
-async function publish(sourceId: string, readings: AvailabilitySample[], now: Date) {
-  const source = await prisma.monitorSource.upsert({ where: { id: sourceId }, create: { id: sourceId }, update: {} });
-  let previousCheckpoint = source.checkpoint;
-  for (let offset = 0; offset < readings.length; offset += 50) {
-    const batch = await ingestObservations(sourceId, {
-      previousCheckpoint, checkpoint: randomUUID(), replay: false,
-      observations: readings.slice(offset, offset + 50).map(({ resourceId, reading, observedAt }) => ({
-        kind: "availability.sample", eventId: randomUUID(), resourceId, observedAt: observedAt ?? now.toISOString(), reading,
-      })),
-    }, now);
-    previousCheckpoint = batch.checkpoint;
-  }
-}
-
 async function collectProxmox() {
   const result = await proxmoxAvailability();
   if (!result) return;
@@ -45,7 +29,7 @@ async function collectProxmox() {
     const resourceId = `guest:${type}:${vmid}`;
     if (!visibleGuests.has(resourceId)) guests.push({ resourceId, reading: { target: "guest", label: `${type} ${vmid}`, status: "unknown", expected: true } });
   }
-  await publish(PVE_SOURCE, [
+  await publishAvailability(PVE_SOURCE, [
     integration("api:nodes", "Proxmox - nodes", result.nodes.status),
     integration("api:guests", "Proxmox - guests", result.guests.status),
     ...nodes, ...guests,
@@ -62,7 +46,7 @@ async function collectPrometheus() {
   if (!result) return;
   const now = new Date();
   const targets = result.status === "online" ? prometheusReadings(result.samples, now) : [];
-  await publish(PROM_SOURCE, [integration("api:prometheus", "Prometheus", result.status), ...targets], now);
+  await publishAvailability(PROM_SOURCE, [integration("api:prometheus", "Prometheus", result.status), ...targets], now);
 }
 
 async function poll() {

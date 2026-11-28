@@ -21,8 +21,67 @@ import { readSmartCounters, stableDiskId } from "../src/lib/incidents/smartPolic
 import { collectSmartReadings } from "../src/lib/smart";
 import { listFilesystemReadings } from "../src/lib/incidents/filesystems";
 import { recordDockerPoll, DOCKER_SOURCE } from "../src/lib/incidents/dockerJournal";
+import { collectDockerHealth } from "../src/lib/containerHealth";
+import { listContainers } from "../src/lib/docker";
 
 const sourceId = "test-pve";
+
+test("Docker API loss is separate from container evidence and ignores the dashboard cache", async (t) => {
+  let mode = "unhealthy";
+  const fixture = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url?.startsWith("/healthy/")) return response.end("[]");
+    if (mode === "denied") return response.writeHead(403).end('{"error":"private proxy detail"}');
+    if (mode === "invalid") return response.end('{"unexpected":true}');
+    if (mode === "empty") return response.end("[]");
+    response.end(JSON.stringify([{
+      Id: "docker-fixture", Names: ["/api-test"], Image: "fixture", State: "running",
+      Status: "Up 10 minutes (unhealthy)", Created: 1,
+    }]));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const address = fixture.address();
+  assert.ok(address && typeof address !== "string");
+  const previous = process.env.DOCKER_HOSTS;
+  const base = `http://127.0.0.1:${address.port}`;
+  process.env.DOCKER_HOSTS = JSON.stringify([
+    { key: "api-test", label: "Fixture host", url: base },
+    { key: "healthy", label: "Healthy host", url: `${base}/healthy` },
+  ]);
+  t.after(async () => {
+    if (previous === undefined) delete process.env.DOCKER_HOSTS;
+    else process.env.DOCKER_HOSTS = previous;
+    fixture.closeAllConnections();
+    await new Promise<void>((resolve, reject) => fixture.close(error => error ? reject(error) : resolve()));
+    await prisma.$disconnect();
+  });
+  const start = new Date();
+  const at = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
+  for (let minute = 0; minute <= 5; minute++) await collectDockerHealth(at(minute));
+  const container = (await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" })).find(row => row.kind === "docker.container");
+  assert.ok(container);
+  mode = "denied";
+  assert.equal((await listContainers("api-test")).length, 1);
+  await collectDockerHealth(at(6));
+  assert.equal((await listIncidents({ sourceId: "internal:docker-api", state: "active" })).length, 0);
+  await collectDockerHealth(at(7));
+  const [api] = await listIncidents({ sourceId: "internal:docker-api", state: "active" });
+  assert.ok(api);
+  assert.equal((await listAvailability(at(7))).find(row => row.reading.label === "Healthy host")?.reading.status, "online");
+  const detail = await readIncident(api.id);
+  assert.match(detail!.openingObservation!.facts, /access-denied/);
+  assert.doesNotMatch(detail!.openingObservation!.facts, /private proxy detail/);
+  mode = "invalid";
+  await collectDockerHealth(at(8));
+  const invalid = await readIncident(api.id);
+  assert.equal(invalid?.recoveredAt, null);
+  assert.match(invalid!.timeline.at(-1)!.facts, /invalid-response/);
+  mode = "empty";
+  await collectDockerHealth(at(9));
+  assert.equal((await readIncident(api.id))?.recoveredAt?.toISOString(), at(9).toISOString());
+  assert.equal((await readIncident(container.id))?.recoveredAt, null);
+});
 
 test("Docker journals confirmed outages and restarts without treating unknown inventory as recovery", async (t) => {
   t.after(() => prisma.$disconnect());
@@ -31,27 +90,29 @@ test("Docker journals confirmed outages and restarts without treating unknown in
   const app = { id: "first", name: "jellyfin", hostKey: "nas", hostLabel: "NAS", state: "running", status: "Up 5 hours", health: "healthy" };
   const exited = { ...app, name: "maintenance-job", state: "exited", health: undefined };
   const unhealthy = { ...app, health: "unhealthy" };
+  const containerId = `container:${createHash("sha256").update(JSON.stringify([app.hostKey, app.name])).digest("hex").slice(0, 24)}`;
+  const scope = { sourceId: DOCKER_SOURCE, resourceId: containerId };
   await recordDockerPoll([app, exited], at(0));
   await recordDockerPoll([unhealthy, exited], at(1));
   await recordDockerPoll([app, exited], at(2));
-  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE })).length, 0);
+  assert.equal((await listIncidents(scope)).length, 0);
   for (let minutes = 3; minutes <= 8; minutes++) await recordDockerPoll([unhealthy, exited], at(minutes));
-  const [active] = await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" });
+  const [active] = await listIncidents({ ...scope, state: "active" });
   assert.equal(active.kind, "docker.container");
   assert.equal(active.startedAt.toISOString(), at(3).toISOString());
   assert.match((await readIncident(active.id))!.openingObservation!.facts, /unhealthy/);
   await recordDockerPoll([], at(10));
-  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" }))[0].id, active.id);
+  assert.equal((await listIncidents({ ...scope, state: "active" }))[0].id, active.id);
   await recordDockerPoll([app, exited], at(11));
   assert.equal((await readIncident(active.id))?.recoveredAt?.toISOString(), at(11).toISOString());
   await recordDockerPoll([{ ...app, id: "replacement", status: "Up 1 minute" }, exited], at(12));
-  const [restart] = await listIncidents({ sourceId: DOCKER_SOURCE, state: "recovered" });
+  const [restart] = await listIncidents({ ...scope, state: "recovered" });
   assert.equal(restart.kind, "docker.restart");
   assert.match((await readIncident(restart.id))!.openingObservation!.facts, /replaced/);
   await recordDockerPoll([unhealthy], at(13));
   await recordDockerPoll([], at(14));
   await recordDockerPoll([unhealthy], at(22));
-  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE, state: "active" })).length, 0);
+  assert.equal((await listIncidents({ ...scope, state: "active" })).length, 0);
 });
 const now = new Date("2026-11-26T18:12:00Z");
 const resourceId = "disk:vault";

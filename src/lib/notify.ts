@@ -6,7 +6,7 @@ import { send as sendTelegram } from "./telegram";
 import { inQuietHours } from "./quietHours";
 import { telegramConfig } from "./integrations";
 import { queueLinkNotifications } from "./linkDevices";
-import { appUrl } from "./config";
+import { appUrl, settings } from "./config";
 import { ntfyEndpoint, ntfyResponseError } from "./ntfyAddress";
 import {
   NOTIFY_POLICY_KEY,
@@ -248,8 +248,16 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
 
   if (channel("telegram") && telegram?.enabled && !message.skipTelegram) {
     let destination = "";
-    if (targetUrl.startsWith("/monitoring/incidents/")) {
-      try { destination = `\n${escapeHtml(new URL(targetUrl, appUrl()).href)}`; } catch { /* Invalid app URL. */ }
+    const incident = /^\/monitoring\/incidents\/([a-z0-9]{12,64})$/.exec(targetUrl);
+    if (incident) {
+      try {
+        const url = new URL("/login", appUrl());
+        if (url.protocol === "https:" || url.protocol === "http:") {
+          url.searchParams.set("incident", incident[1]);
+          const label = settings.defaultLocale() === "ru" ? "Открыть и отметить просмотренным" : "Open and mark as seen";
+          destination = `\n<a href="${escapeHtml(url.href).replaceAll('"', "&quot;")}">${label}</a>`;
+        }
+      } catch { /* Invalid app URL. */ }
     }
     jobs.push(
       sendTelegram(`<b>${escapeHtml(message.title)}</b>\n${escapeHtml(message.body)}${destination}`)

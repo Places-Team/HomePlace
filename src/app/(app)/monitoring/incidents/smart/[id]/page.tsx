@@ -19,7 +19,7 @@ export default async function DiskSmartPage({ params }: { params: Promise<{ id: 
   return (
     <div className="space-y-4">
       <header>
-        <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
+        <Link href="/monitoring?view=incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <h1 className="break-words text-xl font-semibold tracking-tight">{disk.reading.label} · {disk.reading.node}</h1>
       </header>
       <Card as="section">

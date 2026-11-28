@@ -86,14 +86,14 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   return (
     <div className="space-y-4">
       <header>
-        <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
+        <Link href="/monitoring?view=incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {pressure?.label ?? media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? (observed ? incident.sourceId : incident.resourceId)}</h1>
           {observed && <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{d.observed}</Badge>}
           {!observed && !restart && <Badge tone={incident.recoveredAt ? "ok" : media || pressure ? "warn" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : pressureStale ? d.pressureUnconfirmed : mediaStale ? d.mediaQueueUnconfirmed : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
         </div>
       </header>
-      <div className="flex flex-wrap items-center gap-3">
+      <div id="incident-review" className="flex scroll-mt-24 flex-wrap items-center gap-3">
         {incident.seenAt ? <Badge>{d.seen}</Badge> : (
           <form action={markIncidentSeen.bind(null, incident.id)}>
             <button type="submit" className="min-h-11 rounded-control border border-line px-3 text-sm hover:bg-raised">{d.markSeen}</button>

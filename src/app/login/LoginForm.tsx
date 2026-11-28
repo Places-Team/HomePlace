@@ -5,7 +5,7 @@ import { signIn, type FormState } from "@/actions/auth";
 import { Field, Input, SubmitButton, FormError } from "@/components/form";
 import { lookup, type Dictionary } from "@/i18n";
 
-export function LoginForm({ d, initialError }: { d: Dictionary; initialError?: string }) {
+export function LoginForm({ d, initialError, incident }: { d: Dictionary; initialError?: string; incident?: string }) {
   const [state, action] = useFormState(signIn, {} as FormState);
   // An error carried in the URL (a failed SSO round-trip) shows until the user
   // tries again; after that the form's own state takes over.
@@ -13,6 +13,7 @@ export function LoginForm({ d, initialError }: { d: Dictionary; initialError?: s
 
   return (
     <form action={action} className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-card">
+      {incident && <input type="hidden" name="incident" value={incident} />}
       <FormError message={message} />
       <Field label={d.auth.login}>
         <Input name="login" autoComplete="username" required autoFocus />

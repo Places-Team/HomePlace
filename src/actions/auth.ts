@@ -9,6 +9,7 @@ import { settings } from "@/lib/config";
 import { headers } from "next/headers";
 import { checkAttempt, recordFailure, clearAttempts } from "@/lib/rateLimit";
 import { clientAddress } from "@/lib/security";
+import { incidentReviewPath } from "@/lib/incidents/reviewPath";
 import { createInitialOwner } from "@/lib/bootstrapOwner";
 
 export type FormState = { error?: string; ok?: boolean };
@@ -83,7 +84,7 @@ export async function signIn(_prev: FormState, form: FormData): Promise<FormStat
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   await prisma.event.create({ data: { type: "login", title: user.name, actor: user.name } });
   await createSession(user.id);
-  redirect("/");
+  redirect(incidentReviewPath(form.get("incident")) ?? "/");
 }
 
 export async function signOut(): Promise<void> {

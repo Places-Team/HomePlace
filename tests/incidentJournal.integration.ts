@@ -627,6 +627,14 @@ test("incident queue retries only failed channels and writes one authorized feed
   assert.equal(events.length, 1);
   assert.equal(events[0].count, 1);
   assert.equal(events[0].url, `/monitoring/incidents/${incident.id}`);
+  assert.deepEqual((await notificationFeed("incident-admin", true)).items.find(item => item.id === events[0].id)?.incident, {
+    id: incident.id, seen: false,
+  });
+  assert.equal((await notificationFeed("incident-admin")).items.find(item => item.id === events[0].id)?.incident, undefined);
+  await prisma.infrastructureIncident.update({ where: { id: incident.id }, data: { seenAt: when } });
+  assert.deepEqual((await notificationFeed("incident-admin", true)).items.find(item => item.id === events[0].id)?.incident, {
+    id: incident.id, seen: true,
+  });
   assert.equal((await notificationFeed("incident-viewer")).items.some(item => item.type === "incident"), false);
 
   const worsening = new Date(when.getTime() + 60_000);

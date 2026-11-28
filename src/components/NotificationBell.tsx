@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { fetchNotifications, markNotificationsSeen } from "@/actions/notifications";
+import { markIncidentSeen } from "@/actions/incidents";
 import { ago } from "@/lib/format";
 import type { Dictionary } from "@/i18n";
 import type { FeedItem } from "@/lib/notifications";
@@ -22,6 +23,24 @@ export function NotificationBell({ d, initialUnread }: { d: Dictionary; initialU
   const [unread, setUnread] = useState(initialUnread);
   const [loaded, setLoaded] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  async function reviewIncident(id: string) {
+    if (reviewing) return;
+    setReviewing(id);
+    setReviewError(null);
+    try {
+      await markIncidentSeen(id);
+      setItems(current => current.map(item => item.incident?.id === id ? {
+        ...item, incident: { id, seen: true },
+      } : item));
+    } catch {
+      setReviewError(id);
+    } finally {
+      setReviewing(null);
+    }
+  }
 
   // Keep the badge honest without a page navigation: while the panel is closed
   // and the tab is visible, re-count every minute. The panel being open already
@@ -146,6 +165,17 @@ export function NotificationBell({ d, initialUnread }: { d: Dictionary; initialU
                       <path d="m4.5 6 3.5 3.5L11.5 6" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                   </button>
+                  {it.incident && (
+                    <div className="ml-8">
+                      {it.incident.seen ? <span className="text-xs text-muted">{d.bell.incidentSeen}</span> : (
+                        <button type="button" disabled={reviewing !== null} onClick={() => void reviewIncident(it.incident!.id)}
+                          className="min-h-11 text-sm text-accent hover:underline disabled:opacity-60">
+                          {d.bell.markIncidentSeen}
+                        </button>
+                      )}
+                      {reviewError === it.incident.id && <p role="alert" className="text-xs text-danger">{d.bell.incidentReviewFailed}</p>}
+                    </div>
+                  )}
                   {expanded === it.id && (
                     <div id={`notification-${it.id}`} className="ml-4 mt-3 border-l border-line pl-3">
                       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-muted">

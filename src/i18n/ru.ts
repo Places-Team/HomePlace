@@ -898,6 +898,9 @@ export const ru: Dictionary = {
     aria: "Уведомления",
     noDetails: "Дополнительные сведения не записаны.",
     openEvent: "Посмотреть событие",
+    markIncidentSeen: "Отметить просмотренным",
+    incidentSeen: "Просмотрено",
+    incidentReviewFailed: "Не удалось поставить отметку. Попробуйте ещё раз.",
   },
   settings: {
     addToBoard: "Вынести на доску",

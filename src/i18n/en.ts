@@ -898,6 +898,9 @@ export const en = {
     aria: "Notifications",
     noDetails: "No additional details were recorded.",
     openEvent: "Inspect event",
+    markIncidentSeen: "Mark as seen",
+    incidentSeen: "Seen",
+    incidentReviewFailed: "Could not mark as seen. Try again.",
   },
   settings: {
     addToBoard: "Put on the board",

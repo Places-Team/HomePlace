@@ -3,16 +3,17 @@ import { needsSetup } from "@/lib/auth";
 import { currentUser } from "@/lib/session";
 import { settings } from "@/lib/config";
 import { dict, lookup } from "@/i18n";
+import { incidentReviewPath, validIncidentId } from "@/lib/incidents/reviewPath";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; incident?: string }> }) {
+  const query = await searchParams;
   if (await needsSetup()) redirect("/setup");
-  if (await currentUser()) redirect("/");
+  if (await currentUser()) redirect(incidentReviewPath(query.incident) ?? "/");
 
   const d = dict(settings.defaultLocale());
-  const query = await searchParams;
 
   return (
     <main className="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-5 py-12">
@@ -21,7 +22,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <h1 className="text-2xl font-semibold tracking-tight">{d.auth.signIn}</h1>
       </div>
 
-      <LoginForm d={d} initialError={lookup(d, query.error)} />
+      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} />
     </main>
   );
 }

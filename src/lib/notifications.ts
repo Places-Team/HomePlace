@@ -24,18 +24,25 @@ export type FeedItem = {
   at: number;
   count: number;
   url: string;
+  incident?: { id: string; seen: boolean };
   occurrences: { id: string; at: number; detail: string | null }[];
 };
 
 /** The most recent events, and how many the user has not seen yet. */
-export async function notificationFeed(userId: string): Promise<{ items: FeedItem[]; unread: number }> {
+export async function notificationFeed(userId: string, canReviewIncidents = false): Promise<{ items: FeedItem[]; unread: number }> {
   const [rows, seen] = await Promise.all([
     prisma.event.findMany({ where: { OR: [{ userId: null }, { userId }] }, orderBy: { at: "desc" }, take: FETCH_LIMIT }),
     getSetting<number>(`${SEEN_PREFIX}${userId}`, 0),
   ]);
   const grouped = groupNotificationEvents(rows);
+  const recent = grouped.slice(0, LIMIT);
+  const incidentIds = canReviewIncidents ? recent.flatMap(event => event.type === "incident" && event.actor ? [event.actor] : []) : [];
+  const incidents = incidentIds.length ? await prisma.infrastructureIncident.findMany({
+    where: { id: { in: incidentIds } }, select: { id: true, seenAt: true },
+  }) : [];
+  const incidentById = new Map(incidents.map(row => [row.id, { id: row.id, seen: row.seenAt !== null }]));
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const items: FeedItem[] = grouped.slice(0, LIMIT).map((e) => ({
+  const items: FeedItem[] = recent.map((e) => ({
     id: e.id,
     type: e.type,
     severity: e.severity,
@@ -43,6 +50,7 @@ export async function notificationFeed(userId: string): Promise<{ items: FeedIte
     detail: e.detail,
     at: e.at.getTime(),
     count: e.count,
+    incident: e.type === "incident" && e.actor ? incidentById.get(e.actor) : undefined,
       url: e.type === "incident" && e.actor ? `/monitoring/incidents/${encodeURIComponent(e.actor)}`
         : e.type === "plant-care" ? (e.actor ? `/plants?plant=${encodeURIComponent(e.actor)}` : "/plants") : `/events?event=${encodeURIComponent(e.id)}`,
     occurrences: e.eventIds.flatMap((id) => {

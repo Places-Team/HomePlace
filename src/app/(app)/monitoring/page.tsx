@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { pageUser } from "@/lib/pageUser";
 import { canEdit } from "@/lib/auth";
+import { notFound } from "next/navigation";
+import { IncidentJournal } from "./incidents/IncidentJournal";
 import { incidentCopy } from "./incidents/copy";
 // Resolved through integrations.ts, not through config.ts: these can be set in
 // the interface as well as in .env, and reading only the environment here is
@@ -53,13 +55,23 @@ function resolveRange(key?: string) {
 export default async function MonitoringPage({
   searchParams,
 }: {
-  searchParams: Promise<{ host?: string; range?: string }>;
+  searchParams: Promise<{ host?: string; range?: string; view?: string }>;
 }) {
   const user = await pageUser();
   const d = dict(user.locale);
-  const journalHref = "/monitoring/incidents";
-  const journalLabel = incidentCopy(user.locale).title;
   const queryParams = await searchParams;
+  const journal = queryParams.view === "incidents";
+  if (journal && !canEdit(user)) notFound();
+  const navigation = (
+    <header className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line">
+      <h1 className="text-lg font-semibold tracking-tight">{d.monitoring.title}</h1>
+      {canEdit(user) && <nav aria-label={d.monitoring.title} className="flex flex-wrap gap-1">
+        <Link href="/monitoring" aria-current={journal ? undefined : "page"} className="inline-flex min-h-11 items-center px-3 text-sm text-muted aria-[current=page]:font-semibold aria-[current=page]:text-accent">{d.monitoring.allHosts}</Link>
+        <Link href="/monitoring?view=incidents" aria-current={journal ? "page" : undefined} className="inline-flex min-h-11 items-center px-3 text-sm text-muted aria-[current=page]:font-semibold aria-[current=page]:text-accent">{incidentCopy(user.locale).title}</Link>
+      </nav>}
+    </header>
+  );
+  if (journal) return <>{navigation}<IncidentJournal locale={user.locale} /></>;
   const range = resolveRange(queryParams.range);
 
   const [promConfig, pveConfig] = await Promise.all([prometheusConfig(), proxmoxConfig()]);
@@ -69,7 +81,7 @@ export default async function MonitoringPage({
   if (!hasProm && !hasPve) {
     return (
       <div className="space-y-3">
-        {canEdit(user) && <Link href={journalHref} className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{journalLabel}</Link>}
+        {navigation}
         <EmptyState title={d.monitoring.noPrometheus} hint={d.monitoring.noPrometheusHint} />
         <EmptyState title={d.monitoring.noProxmox} hint={d.monitoring.noProxmoxHint} />
       </div>
@@ -102,9 +114,9 @@ export default async function MonitoringPage({
   return (
     <>
       <AutoRefresh seconds={30} />
+      {navigation}
 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold tracking-tight">{d.monitoring.title}</h1>
         <div className="flex items-center gap-1 overflow-x-auto">
           {tabs.map((tab) => (
             <Link
@@ -117,11 +129,6 @@ export default async function MonitoringPage({
               {tab.label}
             </Link>
           ))}
-          {canEdit(user) && (
-            <Link href={journalHref} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-control px-3 text-xs font-medium text-accent hover:bg-raised">
-              {journalLabel}
-            </Link>
-          )}
         </div>
       </div>
 

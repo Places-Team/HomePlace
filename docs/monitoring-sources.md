@@ -120,6 +120,24 @@ Use `HOMEPLACE_DOCKER_IGNORED` for intentional stops, as a comma-separated list 
 
 Docker API availability is tracked per configured host. Two consecutive failed inventory polls open a separate incident. The source status distinguishes unavailable API, access denied, and invalid inventory response. A fresh valid inventory closes the API incident, including an empty inventory. Only a fresh observation of the specific container can close its incident. The separate Containers page can display briefly cached inventory while the endpoint is unavailable.
 
+## Disk, mount, and service timelines
+
+Set `HOMEPLACE_INCIDENT_DEPENDENCIES` to a JSON array with up to 32 disk-to-mount mappings. Use the source and resource IDs from the kernel and guest collectors. To include a service, set `httpTargetId` to the ID of its existing HTTP monitor target.
+
+```json
+[
+  {
+    "disk": { "sourceId": "proxmox", "resourceId": "ata-3" },
+    "mount": { "sourceId": "dockerhub", "resourceId": "guest-vault" },
+    "httpTargetId": "nextcloud-target-id"
+  }
+]
+```
+
+The disk timeline includes the first configured mount incident that starts within five minutes of the SATA loss. It includes the first matching HTTP incident that starts within five minutes of that mount fault while the fault is unresolved. Each linked incident contributes its own start and recovery times. Use a separate mapping per service when multiple HTTP targets depend on the same mount.
+
+The journal labels these records as related in time. The relationship does not establish the cause of an HTTP failure or prove that the service wrote to a fallback filesystem. Each incident retains its own status and notification history.
+
 ## HTTP service checks
 
 Existing HTTP checks record DNS, timeout, TLS, connection and server failures in the incident journal. HTTP gateway responses, including a Cloudflare 522 with matching response headers, retain their status code. The check runs from the HomePlace server and measures reachability at the configured endpoint. Redirects are not followed. An authorization response can establish reachability without confirming that a user can sign in or perform an operation.

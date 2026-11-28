@@ -51,6 +51,29 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
     ...(openingReading?.startupDependents.length ? [[d.startupRisk, openingReading.startupDependents.join(", ")]] : []),
   ];
   const verdict = incident.currentSmart ? JSON.parse(incident.currentSmart.facts).verdict : null;
+  const timeline = [
+    ...incident.timeline.map(event => ({
+      key: `observation:${event.eventId}`,
+      at: event.observedAt,
+      content: event.kind === "disk.smart-reading"
+        ? <SmartTimelineReading facts={event.facts} copy={d} /> : <span>{eventLabel(event, d)}</span>,
+    })),
+    ...incident.relatedIncidents.flatMap(related => {
+      const title = `${incidentTitle(related.kind, d)} · ${related.label}`;
+      const entries = [{ key: "opened", at: related.startedAt, label: title }];
+      if (related.recoveredAt) entries.push({ key: "restored", at: related.recoveredAt, label: `${d.restored} · ${related.label}` });
+      return entries.map(({ key, at, label }) => ({
+        key: `related:${related.id}:${key}`,
+        at,
+        content: (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <Link href={`/monitoring/incidents/${related.id}`} className="break-words text-accent hover:underline">{label}</Link>
+            <Badge>{d.temporalLink}</Badge>
+          </div>
+        ),
+      }));
+    }),
+  ].sort((a, b) => a.at.getTime() - b.at.getTime());
   return (
     <div className="space-y-4">
       <header>
@@ -95,11 +118,12 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       )}
       <Card as="section">
         <CardHeader title={d.timeline} />
+        {incident.relatedIncidents.length > 0 && <p className="border-b border-line px-4 py-2 text-sm text-muted">{d.temporalNote}</p>}
         <ol className="divide-y divide-line">
-          {incident.timeline.map(event => (
-            <li key={event.eventId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
-              {event.kind === "disk.smart-reading" ? <SmartTimelineReading facts={event.facts} copy={d} /> : <span>{eventLabel(event, d)}</span>}
-              <time dateTime={event.observedAt.toISOString()} className="text-muted">{time.format(event.observedAt)}</time>
+          {timeline.map(({ key, at, content }) => (
+            <li key={key} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 text-sm">
+              {content}
+              <time dateTime={at.toISOString()} className="text-muted">{time.format(at)}</time>
             </li>
           ))}
         </ol>

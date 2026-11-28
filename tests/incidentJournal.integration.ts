@@ -30,6 +30,55 @@ import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy"
 
 const sourceId = "test-pve";
 
+test("disk history includes only configured downstream incidents in sequence", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const diskSource = "chain-pve";
+  const mountSource = "chain-guest";
+  const start = new Date("2026-11-28T12:00:00Z");
+  const at = (seconds: number) => new Date(start.getTime() + seconds * 1000);
+  await prisma.monitorSource.createMany({ data: [{ id: diskSource }, { id: mountSource }] });
+  const settings = JSON.stringify([
+    { disk: { sourceId: diskSource, resourceId: "disk-1" }, mount: { sourceId: mountSource, resourceId: "vault" }, httpTargetId: "nextcloud-chain" },
+    { disk: { sourceId: diskSource, resourceId: "disk-1" }, mount: { sourceId: mountSource, resourceId: "unobserved" }, httpTargetId: "service-without-mount" },
+    { disk: { sourceId: "other-pve", resourceId: "disk-1" }, mount: { sourceId: mountSource, resourceId: "other" } },
+    { disk: { sourceId: diskSource, resourceId: "disk-1" }, mount: { sourceId: mountSource, resourceId: "late" } },
+  ]);
+  await ingestObservations(diskSource, { checkpoint: "1", previousCheckpoint: null, replay: true, observations: [
+    { kind: "disk.link-lost", eventId: "lost", resourceId: "disk-1", observedAt: at(0).toISOString() },
+    { kind: "disk.link-recovered", eventId: "restored", resourceId: "disk-1", observedAt: at(1).toISOString() },
+  ] }, at(500));
+  const mount = (resourceId: string, seconds: number, mountState: "missing" | "matched") => ({
+    kind: "filesystem.sample" as const, eventId: `${resourceId}-${seconds}`, resourceId, observedAt: at(seconds).toISOString(),
+    reading: {
+      path: `/${resourceId}`, backingMount: mountState === "missing" ? "/" : `/${resourceId}`, mountState,
+      totalBytes: null, availableBytes: null, totalInodes: null, availableInodes: null,
+      warnAvailableBytes: 1024, warnUsedPercent: 85, dependents: [], startupDependents: [],
+    },
+  });
+  await ingestObservations(mountSource, { checkpoint: "1", previousCheckpoint: null, replay: true, observations: [
+    mount("vault", 30, "missing"), mount("vault", 90, "matched"), mount("other", 40, "missing"), mount("late", 301, "missing"),
+  ] }, at(500));
+  const probe = (id: string, seconds: number, ok = false) => prisma.$transaction(tx => recordHttpIncident(tx, { id, title: id },
+    ok ? { ok, kind: "http-response", status: 200 } : { ok, kind: "timeout" }, at(seconds)));
+  await probe("nextcloud-chain", 20);
+  await probe("nextcloud-chain", 25, true);
+  await probe("nextcloud-chain", 45);
+  await probe("nextcloud-chain", 120, true);
+  await probe("service-without-mount", 50);
+  await probe("unrelated-service", 60);
+  const [disk] = await listIncidents({ sourceId: diskSource });
+  assert.ok(disk);
+
+  const detail = await readIncident(disk.id, settings);
+  assert.deepEqual(detail?.relatedIncidents.map(row => [row.kind, row.label, row.startedAt, row.recoveredAt]), [
+    ["filesystem.mount", "/vault", at(30), at(90)],
+    ["network.http", "nextcloud-chain", at(45), at(120)],
+  ]);
+  assert.equal(detail?.recoveredAt?.getTime(), at(1).getTime());
+  assert.equal(detail?.impact, "unknown");
+  assert.deepEqual((await readIncident(disk.id, "invalid JSON"))?.relatedIncidents, []);
+});
+
 test("Arr queue incidents persist through missing data and recover on an explicit import", async (t) => {
   let mode = "problem";
   const fixture = createServer((request, response) => {

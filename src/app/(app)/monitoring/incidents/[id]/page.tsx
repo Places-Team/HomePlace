@@ -75,6 +75,11 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
         {maintenance && <Badge tone="warn">{d.maintenance} · {time.format(new Date(maintenance.until))}</Badge>}
       </div>
       <Card as="section">
+        <CardHeader title={d.nextAction} />
+        <p className="px-4 py-3 text-sm">{nextAction}</p>
+        {media && <Link href="/media?tab=downloads" className="mx-4 mb-2 inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.mediaQueueLink}</Link>}
+      </Card>
+      <Card as="section">
         <dl className="grid gap-3 p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
           {metadata.map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="text-muted">{label}</dt><dd>{value}</dd></div>)}
         </dl>
@@ -104,11 +109,6 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
             {incident.linkedSmart && <> · <Link className="text-accent hover:underline" href={`/monitoring/incidents/smart/${encodeURIComponent(incident.linkedSmart.resourceId)}`}>{d.smartHistory}</Link></>}
           </p>
         )}
-      </Card>
-      <Card as="section">
-        <CardHeader title={d.nextAction} />
-        <p className="px-4 py-3 text-sm">{nextAction}</p>
-        {media && <Link href="/media?tab=downloads" className="mx-4 mb-2 inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.mediaQueueLink}</Link>}
       </Card>
     </div>
   );

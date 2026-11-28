@@ -1,5 +1,9 @@
 const en = {
   title: "Incident journal", active: "Active problems", recovered: "Recent recoveries", recurring: "Recurring",
+  risks: "Needs attention", history: "Recent activity", moreHistory: "More events",
+  readings: "Monitor readings", noneRisks: "No warnings in the available readings",
+  capacityOutlook: "Free space is falling", backupRestoreMissing: "No restore test recorded",
+  sourceWarning: "Check data sources", restarted: "Restarted",
   coverage: "Source coverage", noSource: "No kernel journal source configured",
   noSourceHint: "Short outages between polls may go unnoticed.", missing: "No data", current: "Receiving data",
   stale: "Stale data", lastGap: "Last journal gap", lastSuccess: "Last received", noneActive: "No recorded active problems",
@@ -57,6 +61,10 @@ const en = {
 
 const ru: typeof en = {
   title: "Журнал инцидентов", active: "Активные проблемы", recovered: "Недавние восстановления", recurring: "Повторяется",
+  risks: "Требуют внимания", history: "Недавние события", moreHistory: "Ещё события",
+  readings: "Показания мониторинга", noneRisks: "В полученных показаниях предупреждений нет",
+  capacityOutlook: "Свободное место сокращается", backupRestoreMissing: "Проверка восстановления не записана",
+  sourceWarning: "Проверьте источники данных", restarted: "Перезапуск",
   coverage: "Источники данных", noSource: "Источник журнала ядра не настроен",
   noSourceHint: "Краткие сбои между опросами могут остаться незамеченными.", missing: "Нет данных", current: "Источник отвечает",
   stale: "Данные устарели", lastGap: "Последний пробел в журнале", lastSuccess: "Последние данные", noneActive: "Активных проблем в журнале нет",

@@ -21,6 +21,7 @@ export type LinkInfo = {
     plantPhotos: boolean;
     plantReminders: boolean;
     fileBatches: boolean;
+    progressiveFiles: boolean;
   };
   limits: { maxFileBytes: number; maxPlantPhotoBytes: number };
 };
@@ -31,6 +32,7 @@ export const LINK_CAPABILITIES = new Set([
   "text.receive",
   "file.receive",
   "file.batch.receive",
+  "file.progressive.receive",
   "share.send",
   "device.battery",
   "device.network",
@@ -118,6 +120,7 @@ export function createLinkInfo(input: LinkInfoInput): LinkInfo {
       plantPhotos: true,
       plantReminders: true,
       fileBatches: true,
+      progressiveFiles: true,
     },
     limits: { maxFileBytes: input.maxFileBytes, maxPlantPhotoBytes: 12 * 1024 * 1024 },
   };
@@ -173,6 +176,7 @@ export function parseLinkCapabilities(value: unknown): LinkCapability[] | null {
     const item = raw as Record<string, unknown>;
     if (typeof item.name !== "string" || !LINK_CAPABILITIES.has(item.name) || seen.has(item.name)) return null;
     if (!Number.isInteger(item.version) || Number(item.version) < 1 || Number(item.version) > 10) return null;
+    if (item.name === "file.progressive.receive" && item.version !== 1) return null;
     if (!plainStringMap(item.constraints)) return null;
     seen.add(item.name);
     capabilities.push({ name: item.name, version: Number(item.version), constraints: item.constraints });

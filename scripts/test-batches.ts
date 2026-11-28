@@ -44,6 +44,7 @@ async function main() {
     const committed = await finishUpload(result.id, sender);
     assert.ok(!("error" in committed));
     if ("error" in committed) throw Error(committed.error);
+    if (!("transferId" in committed)) throw Error("batch upload returned progressive finalization");
     ready.push({ transferId: committed.transferId, fileId: file.id });
     assert.equal(await openFileTransfer(committed.transferId, receiver.id), null);
   }
@@ -78,6 +79,7 @@ async function main() {
   await prisma.linkUploadSession.update({ where: { id: pending.id }, data: { status: "finalizing", finalizingAt: new Date(Date.now() - 61 * 60_000) } });
   const finalized = await finishUpload(pending.id, sender);
   if ("error" in finalized) throw Error(finalized.error);
+  if (!("transferId" in finalized)) throw Error("batch upload returned progressive finalization");
   assert.equal(await changeBatch(rejected.id, sender, { action: "publish" }), true);
   assert.equal(await changeBatch(rejected.id, receiver, { action: "reject" }), true);
   assert.equal(await changeBatch(rejected.id, receiver, { action: "accept" }), false);

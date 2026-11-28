@@ -41,7 +41,7 @@ export async function PATCH(request: Request, context: Context) {
   }
   if (received !== length) return NextResponse.json({ error: "chunk length mismatch" }, { status: 400 });
   const result = await appendUploadChunk(id, auth.device.id, Number(rawOffset), Buffer.concat(parts));
-  return "error" in result ? NextResponse.json(result, { status: result.status }) : NextResponse.json(result);
+  return "error" in result ? NextResponse.json(result, { status: result.status, headers: { "cache-control": "no-store" } }) : NextResponse.json(result, { headers: { "cache-control": "no-store" } });
 }
 
 export async function POST(request: Request, context: Context) {
@@ -51,7 +51,7 @@ export async function POST(request: Request, context: Context) {
   if (!validId(id)) return NextResponse.json({ error: "invalid upload id" }, { status: 400 });
   try {
     const result = await finishUpload(id, auth.device);
-    return "error" in result ? NextResponse.json(result, { status: result.status }) : NextResponse.json(result, { status: 201 });
+    return "error" in result ? NextResponse.json(result, { status: typeof result.status === "number" ? result.status : 503, headers: { "cache-control": "no-store" } }) : NextResponse.json(result, { status: 201, headers: { "cache-control": "no-store" } });
   } catch (error) {
     console.error("resumable upload finalization failed:", error instanceof Error ? error.message : error);
     return NextResponse.json({ error: "could not finalize upload; retry later" }, { status: 503 });

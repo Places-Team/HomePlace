@@ -8,6 +8,7 @@ import { availableFileLimit } from "./fileUploadPolicy";
 import { MAX_SHARE_FILE_BYTES, safeFilename } from "./linkShare";
 import { createFileTransfer, discardFileTransfer } from "./linkFiles";
 import { queueShareOffer, resolveShareTarget } from "./linkDevices";
+import { beginProgressiveUpload, appendProgressiveChunk, cancelProgressiveUpload, finalizeProgressiveUpload, progressiveStatus } from "./linkProgressiveTransfers";
 
 export const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const SESSION_TTL_MS = 24 * 60 * 60_000;
@@ -21,6 +22,7 @@ export async function pruneUploadSessions() {
   const rows = await prisma.linkUploadSession.findMany({ where: { expiresAt: { lte: new Date() } }, select: { id: true }, take: 20 });
   for (const row of rows) {
     await prisma.linkUploadSession.deleteMany({ where: { id: row.id, expiresAt: { lte: new Date() } } });
+    await prisma.linkDeviceEvent.deleteMany({ where: { kind: "share.offer", payload: { contains: `"sessionId":"${row.id}"` } } });
     await rm(sessionDir(row.id), { recursive: true, force: true }).catch(() => undefined);
   }
 }
@@ -32,8 +34,11 @@ export async function beginUpload(input: {
   mimeType: string;
   size: number;
   batchFileId?: string;
+  progressive?: boolean;
+  requestKey?: string;
 }) {
   await pruneUploadSessions();
+  if (input.progressive) return beginProgressiveUpload(input);
   const batchFile = input.batchFileId ? await prisma.linkBatchFile.findFirst({ where: { id: input.batchFileId, transferId: null, batch: { sourceDeviceId: input.source.id, targetDeviceId: input.targetDeviceId, status: "assembling", expiresAt: { gt: new Date() } } }, include: { batch: true } }) : null;
   if (input.batchFileId && (!batchFile || !Number.isSafeInteger(input.size) || batchFile.size !== BigInt(input.size) || batchFile.filename !== input.filename || batchFile.mimeType !== input.mimeType)) return { error: "batch file unavailable or manifest mismatch" } as const;
   if (!Number.isSafeInteger(input.size) || input.size < 1 || input.size > MAX_SHARE_FILE_BYTES) {
@@ -68,22 +73,28 @@ export async function beginUpload(input: {
 }
 
 export async function uploadStatus(id: string, sourceDeviceId: string) {
-  await prisma.linkUploadSession.updateMany({ where: { id, sourceDeviceId, status: "finalizing", finalizingAt: { lt: new Date(Date.now() - 60 * 60_000) } }, data: { status: "uploading", finalizingAt: null } });
+  const progressive = await progressiveStatus(id, sourceDeviceId);
+  if (progressive) return progressive;
+  await prisma.linkUploadSession.updateMany({ where: { id, sourceDeviceId, progressive: false, status: "finalizing", finalizingAt: { lt: new Date(Date.now() - 60 * 60_000) } }, data: { status: "uploading", finalizingAt: null } });
   const row = await prisma.linkUploadSession.findFirst({
-    where: { id, sourceDeviceId, expiresAt: { gt: new Date() } },
+    where: { id, sourceDeviceId, progressive: false, expiresAt: { gt: new Date() } },
     select: { id: true, size: true, offset: true, status: true, expiresAt: true },
   });
   return row ? { id: row.id, size: Number(row.size), offset: Number(row.offset), status: row.status, expiresAt: row.expiresAt.toISOString() } : null;
 }
 
 export async function cancelUpload(id: string, sourceDeviceId: string) {
-  const deleted = await prisma.linkUploadSession.deleteMany({ where: { id, sourceDeviceId, status: "uploading" } });
+  const progressive = await prisma.linkUploadSession.findFirst({ where: { id, progressive: true } });
+  if (progressive) return cancelProgressiveUpload(id, sourceDeviceId);
+  const deleted = await prisma.linkUploadSession.deleteMany({ where: { id, sourceDeviceId, progressive: false, status: "uploading" } });
   if (!deleted.count) return false;
   await rm(sessionDir(id), { recursive: true, force: true }).catch(() => undefined);
   return true;
 }
 
 export async function appendUploadChunk(id: string, sourceDeviceId: string, offset: number, bytes: Buffer) {
+  const progressive = await prisma.linkUploadSession.findFirst({ where: { id, progressive: true } });
+  if (progressive) return appendProgressiveChunk(id, sourceDeviceId, offset, bytes);
   const row = await prisma.linkUploadSession.findFirst({ where: { id, sourceDeviceId, status: "uploading", expiresAt: { gt: new Date() } } });
   if (!row) return { error: "upload unavailable", status: 404 } as const;
   const current = Number(row.offset);
@@ -138,6 +149,8 @@ export async function appendUploadChunk(id: string, sourceDeviceId: string, offs
 }
 
 export async function finishUpload(id: string, source: { id: string; userId: string; capabilities: string; approvedCapabilities: string | null; name: string }) {
+  const progressive = await prisma.linkUploadSession.findFirst({ where: { id, progressive: true } });
+  if (progressive) return finalizeProgressiveUpload(id, source.id);
   await uploadStatus(id, source.id);
   const row = await prisma.linkUploadSession.findFirst({ where: { id, sourceDeviceId: source.id, expiresAt: { gt: new Date() } } });
   if (!row) return { error: "upload unavailable", status: 404 } as const;

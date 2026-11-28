@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { activeApprovedCapabilities, canRelayClipboard, withinApprovedCapabilities } from "../src/lib/linkCapabilityPolicy";
+import { createLinkInfo, parseLinkCapabilities } from "../src/lib/linkProtocol";
+
+test("progressive receive is explicitly approved version one and backed by the server feature", () => {
+  const capability = { name: "file.progressive.receive", version: 1, constraints: {} };
+  assert.deepEqual(parseLinkCapabilities([capability]), [capability]);
+  assert.equal(parseLinkCapabilities([{ ...capability, version: 2 }]), null);
+  assert.equal(withinApprovedCapabilities("[]", [capability]), false);
+  assert.equal(activeApprovedCapabilities(JSON.stringify([capability]), JSON.stringify([capability])).has(capability.name), true);
+  assert.equal(createLinkInfo({ serverId: "test", serverName: "test", maxFileBytes: 1 }).features.progressiveFiles, true);
+});
 
 const approved = JSON.stringify([
   { name: "notification.receive", version: 1, constraints: {} },

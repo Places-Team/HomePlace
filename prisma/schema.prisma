@@ -658,10 +658,15 @@ model LinkUploadSession {
   encryptedKey String
   status String @default("uploading")
   finalizingAt DateTime?
+  progressive Boolean @default(false)
+  recipientDecision String @default("pending")
+  sha256 String?
+  progressiveRequestKey String?
   expiresAt DateTime
   createdAt DateTime @default(now())
 
   @@index([sourceDeviceId, expiresAt])
+  @@unique([sourceDeviceId, progressiveRequestKey])
   @@index([expiresAt])
 }
 

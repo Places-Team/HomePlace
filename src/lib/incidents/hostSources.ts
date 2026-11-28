@@ -35,6 +35,7 @@ export const filesystemReadingSchema = z.object({
 });
 
 export type FilesystemReading = z.infer<typeof filesystemReadingSchema>;
+export const INODE_WARN_USED_PERCENT = 95;
 
 export function evaluateFilesystem(reading: FilesystemReading) {
   const { totalBytes, availableBytes, totalInodes, availableInodes } = reading;
@@ -42,7 +43,7 @@ export function evaluateFilesystem(reading: FilesystemReading) {
   const inodeUsedPercent = totalInodes && availableInodes !== null ? 100 * (1 - availableInodes / totalInodes) : null;
   const lowBytes = usedPercent !== null && availableBytes !== null &&
     availableBytes <= reading.warnAvailableBytes && usedPercent >= reading.warnUsedPercent;
-  const lowInodes = inodeUsedPercent !== null && inodeUsedPercent >= 95;
+  const lowInodes = inodeUsedPercent !== null && inodeUsedPercent >= INODE_WARN_USED_PERCENT;
   const capacity = reading.mountState !== "matched" ? "unknown" : lowBytes || lowInodes ? "low"
     : usedPercent === null || (totalInodes !== 0 && inodeUsedPercent === null) ? "unknown" : "ok";
   return { capacity, usedPercent, inodeUsedPercent, lowBytes, lowInodes } as const;

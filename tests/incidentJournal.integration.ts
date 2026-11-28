@@ -578,13 +578,19 @@ test("journal shows a forecast from persisted filesystem samples and hides stale
       observedAt: new Date(now.getTime() + (index - 30) * hour).toISOString(),
       reading: {
         path: "/", backingMount: "/", mountState: "matched", totalBytes: 100 * GiB, availableBytes: (45 - index / 2) * GiB,
-        totalInodes: 100, availableInodes: 50, warnAvailableBytes: 20 * GiB, warnUsedPercent: 85, dependents: [], startupDependents: [],
+        totalInodes: 10_000, availableInodes: 1500 - index * 15, warnAvailableBytes: 20 * GiB, warnUsedPercent: 85, dependents: [], startupDependents: [],
       },
     })),
   }, now);
   const read = async (at: Date) => (await listFilesystemReadings(at)).find(row => row.sourceId === id);
-  assert.equal((await read(now))?.forecast?.expectedAt, now.getTime() + 30 * hour);
-  assert.equal((await read(new Date(now.getTime() + hour)))?.forecast, null);
+  const current = await read(now);
+  assert.equal(current?.forecast?.expectedAt, now.getTime() + 30 * hour);
+  assert.equal(current?.inodeForecast?.inodesPerDay, 360);
+  assert.equal(current?.inodeForecast?.expectedAt, now.getTime() + Math.round(550 / 360 * 24 * hour));
+
+  const stale = await read(new Date(now.getTime() + hour));
+  assert.equal(stale?.forecast, null);
+  assert.equal(stale?.inodeForecast, null);
 });
 
 test("commits evidence and checkpoints atomically", async (t) => {

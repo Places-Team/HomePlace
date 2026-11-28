@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forecastCapacity, type CapacitySample } from "../src/lib/incidents/capacityForecast";
+import { forecastCapacity, forecastInodes, type CapacitySample } from "../src/lib/incidents/capacityForecast";
 
 const GiB = 1024 ** 3;
 const hour = 3_600_000;
@@ -41,4 +41,21 @@ test("a single drop does not establish a sustained trend", () => {
   const last = samples.at(-1)!;
   const flat = samples.slice(0, -1).map(point => ({ ...point, reading: { ...point.reading, availableBytes: 45 * GiB } }));
   assert.equal(forecastCapacity([...flat, { ...last, reading: { ...last.reading, availableBytes: 16 * GiB } }]), null);
+});
+
+test("inode forecasts use inode history and stop at the inode warning threshold", () => {
+  const history = samples.map((sample, index) => ({
+    ...sample,
+    reading: { ...sample.reading, availableBytes: 45 * GiB, totalInodes: 10_000, availableInodes: 1500 - index * 15 },
+  }));
+  assert.deepEqual(forecastInodes(history), {
+    thresholdInodes: 500, inodesPerDay: 360,
+    expectedAt: history.at(-1)!.observedAt + Math.round(550 / 360 * 24 * hour),
+  });
+  assert.equal(forecastCapacity(history), null);
+  assert.equal(forecastInodes(history.slice(-8)), null);
+  const latest = history.at(-1)!;
+  for (const changes of [{ availableInodes: null }, { availableInodes: 500 }, { availableInodes: 2000 }, { totalInodes: 20_000 }]) {
+    assert.equal(forecastInodes([...history.slice(0, -1), { ...latest, reading: { ...latest.reading, ...changes } }]), null);
+  }
 });

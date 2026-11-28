@@ -72,7 +72,7 @@ Non-root mounts require a filesystem UUID. Check the expected value with `findmn
 
 Capacity reports usable bytes and available inodes for a verified mount. A byte warning requires at most 20 GiB available and at least 85% used by default. Override those thresholds per mount with `warnAvailableBytes` and `warnUsedPercent`. Inode usage of 95% or higher can raise its own capacity warning. The guest report excludes hypervisor pool allocation. Schedule the collector every one or two minutes for freshness, with no overlapping runs. The journal marks individual readings stale after five minutes.
 
-The filesystem view estimates when available bytes may reach the configured warning threshold. It uses hourly samples from the last 48 hours and requires at least a full day of sustained decline. A detected resize, missing mount, collection gap or large increase in free space restarts the history window. The estimate is shown up to 14 days ahead while the latest reading is fresh. This estimate is about filesystem bytes. Inode warnings continue to use measured values.
+The filesystem view estimates when available bytes may reach the configured warning threshold or inode usage may reach 95%. Each estimate uses hourly samples from the last 48 hours and requires at least one full day of sustained decline. A resize, missing mount, collection gap, or large increase in the available count restarts the affected history window. Estimates appear up to 14 days ahead while the latest reading is fresh. Incident alerts use measured values.
 
 ## Host and guest availability
 

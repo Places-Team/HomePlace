@@ -39,6 +39,7 @@ function ReadingGroup({ id, title, children }: { id: string; title: string; chil
 export async function IncidentJournal({ locale, filters }: { locale: string; filters: ReturnType<typeof incidentFilters> }) {
   const d = incidentCopy(locale);
   const time = incidentTimeFormat(locale);
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const now = new Date();
   const [active, recovered, coverage, filesystems, availability, backups, smart, pbs, pools] = await Promise.all([
     listIncidents({ ...filters, state: "active" }), listIncidents({ ...filters, state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
@@ -54,7 +55,9 @@ export async function IncidentJournal({ locale, filters }: { locale: string; fil
     hostPressureLabels(incidents.filter(row => pressureSignalForKind(row.kind)).map(row => row.openingEventId)),
     hostBootLabels(incidents.filter(row => row.sourceId === HOST_BOOT_SOURCE).map(row => row.openingEventId)),
   ]);
-  const forecastCount = filesystems.filter(row => row.forecast && row.forecast.expectedAt > now.getTime()).length;
+  const forecastCount = filesystems.filter(({ forecast, inodeForecast }) =>
+    (forecast && forecast.expectedAt > now.getTime()) || (inodeForecast && inodeForecast.expectedAt > now.getTime())
+  ).length;
   const backupRiskCount = backups.filter(({ reading, stale }) =>
     stale || evaluateBackup(reading) !== "ok" || reading.failureDomain !== "independent" || !reading.restoreTest
   ).length;
@@ -252,7 +255,7 @@ export async function IncidentJournal({ locale, filters }: { locale: string; fil
         {filesystems.length > 0 && (
           <ReadingGroup id="filesystems" title={d.filesystems}>
             <ul className="divide-y divide-line">
-              {filesystems.map(({ sourceId, resourceId, observedAt, reading, stale, capacity, usedPercent, inodeUsedPercent, forecast }) => (
+              {filesystems.map(({ sourceId, resourceId, observedAt, reading, stale, capacity, usedPercent, inodeUsedPercent, forecast, inodeForecast }) => (
                 <li key={`${sourceId}:${resourceId}`} className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2 px-4 py-3 text-sm">
                   <div className="min-w-0 break-words">
                     <p className="font-medium">{reading.path} · {sourceId}</p>
@@ -270,6 +273,12 @@ export async function IncidentJournal({ locale, filters }: { locale: string; fil
                       <div className="mt-1">
                         <p className="text-warn">{d.capacityForecast} <time dateTime={new Date(forecast.expectedAt).toISOString()}>{time.format(forecast.expectedAt)}</time></p>
                         <p>{d.capacityTrend} {bytes(forecast.bytesPerDay)} {d.perDay}</p>
+                      </div>
+                    )}
+                    {inodeForecast && inodeForecast.expectedAt > now.getTime() && (
+                      <div className="mt-1">
+                        <p className="text-warn">{d.inodeForecast} <time dateTime={new Date(inodeForecast.expectedAt).toISOString()}>{time.format(inodeForecast.expectedAt)}</time></p>
+                        <p>{d.inodeTrend} {number.format(inodeForecast.inodesPerDay)} {d.perDay}</p>
                       </div>
                     )}
                   </div>

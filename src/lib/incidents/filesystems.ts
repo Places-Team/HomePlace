@@ -3,7 +3,7 @@ import { prisma } from "../db";
 import { evaluateFilesystem, filesystemReadingSchema } from "./hostSources";
 import type { Observation } from "./observations";
 import { updateSampleProblem } from "./sampleProblems";
-import { CAPACITY_HISTORY_HOURS, CAPACITY_HOUR_MS, forecastCapacity, type CapacitySample } from "./capacityForecast";
+import { CAPACITY_HISTORY_HOURS, CAPACITY_HOUR_MS, forecastCapacity, forecastInodes, type CapacitySample } from "./capacityForecast";
 
 type Sample = Extract<Observation, { kind: "filesystem.sample" }>;
 const FILESYSTEM_STALE_MS = 5 * 60_000;
@@ -43,8 +43,9 @@ export async function listFilesystemReadings(now: Date) {
     if (!reading) return [];
     return [{ ...row, reading, ...evaluateFilesystem(reading), stale: now.getTime() - row.observedAt.getTime() > FILESYSTEM_STALE_MS }];
   });
-  if (!readings.some(row => !row.stale && row.capacity === "ok")) {
-    return readings.map(row => ({ ...row, forecast: null }));
+  if (!readings.some(row => !row.stale && row.reading.mountState === "matched" &&
+      ((row.usedPercent !== null && !row.lowBytes) || (row.inodeUsedPercent !== null && !row.lowInodes)))) {
+    return readings.map(row => ({ ...row, forecast: null, inodeForecast: null }));
   }
 
   // One indexed lookup per time bucket. Keep the overview independent of the collector cadence.
@@ -77,8 +78,9 @@ export async function listFilesystemReadings(now: Date) {
     samplesByFilesystem.set(key, samples);
   }
   return readings.map(row => {
-    if (row.stale || row.capacity !== "ok") return { ...row, forecast: null };
+    if (row.stale || row.reading.mountState !== "matched") return { ...row, forecast: null, inodeForecast: null };
     const history = samplesByFilesystem.get(JSON.stringify([row.sourceId, row.resourceId])) ?? [];
-    return { ...row, forecast: forecastCapacity([...history, { observedAt: row.observedAt.getTime(), reading: row.reading }]) };
+    const samples = [...history, { observedAt: row.observedAt.getTime(), reading: row.reading }];
+    return { ...row, forecast: forecastCapacity(samples), inodeForecast: forecastInodes(samples) };
   });
 }

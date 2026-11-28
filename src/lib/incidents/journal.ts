@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
+import { monitoringSourceIds } from "./sourceAuth";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
@@ -129,30 +130,48 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
   });
 }
 
-export type IncidentQuery = { sourceId?: string; resourceId?: string; limit?: number };
+export type IncidentQuery = { sourceId?: string; resourceId?: string; limit?: number; state?: "active" | "recovered" };
 
 function summarize<T extends { recoveredAt: Date | null; occurrences: number }>(incident: T) {
   const status = incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
   return { ...incident, status };
 }
 
-export async function listIncidents({ sourceId, resourceId, limit = 100 }: IncidentQuery = {}) {
+export async function listIncidents({ sourceId, resourceId, limit = 100, state }: IncidentQuery = {}) {
   const rows = await prisma.infrastructureIncident.findMany({
-    where: { sourceId, resourceId }, orderBy: [{ lastObservedAt: "desc" }, { id: "asc" }], take: Math.min(200, Math.max(1, limit)),
+    where: { sourceId, resourceId, recoveredAt: state === "active" ? null : state === "recovered" ? { not: null } : undefined },
+    orderBy: [{ lastObservedAt: "desc" }, { id: "asc" }], take: Math.min(200, Math.max(1, limit)),
   });
   return rows.map(summarize);
+}
+
+export async function journalCoverage(now: Date) {
+  const ids = monitoringSourceIds(process.env.HOMEPLACE_MONITOR_SOURCES);
+  if (!ids.length) return [];
+  const [sources, gaps] = await Promise.all([
+    prisma.monitorSource.findMany({ where: { id: { in: ids } }, select: { id: true, lastSuccessAt: true } }),
+    prisma.monitorObservation.groupBy({ by: ["sourceId"], where: { sourceId: { in: ids }, kind: "source.gap" }, _max: { observedAt: true } }),
+  ]);
+  const sourceById = new Map(sources.map(source => [source.id, source.lastSuccessAt]));
+  const gapById = new Map(gaps.map(gap => [gap.sourceId, gap._max.observedAt]));
+  return ids.map(id => {
+    const lastSuccess = sourceById.get(id) ?? null;
+    return { id, lastSuccess, lastGap: gapById.get(id) ?? null, stale: !lastSuccess || now.getTime() - lastSuccess.getTime() > ALERT_WINDOW_MS };
+  });
 }
 
 export async function readIncident(id: string) {
   const row = await prisma.infrastructureIncident.findUnique({ where: { id } });
   if (!row) return null;
-  const timeline = await prisma.monitorObservation.findMany({
-    where: { sourceId: row.sourceId, resourceId: row.resourceId, kind: { in: LINK_KINDS }, observedAt: { gte: row.startedAt, lte: row.lastObservedAt } },
-    orderBy: [{ observedAt: "asc" }, { kind: "asc" }, { eventId: "asc" }],
-  });
-  const currentSmart = await prisma.monitorObservation.findFirst({
-    where: { sourceId: row.sourceId, resourceId: row.resourceId, kind: "disk.smart" },
-    orderBy: [{ observedAt: "desc" }, { eventId: "desc" }],
-  });
+  const where = { sourceId: row.sourceId, resourceId: row.resourceId };
+  const [timeline, currentSmart] = await Promise.all([
+    prisma.monitorObservation.findMany({
+      where: { ...where, observedAt: { gte: row.startedAt, lte: row.lastObservedAt } },
+      orderBy: [{ observedAt: "asc" }, { kind: "asc" }, { eventId: "asc" }],
+    }),
+    prisma.monitorObservation.findFirst({
+      where: { ...where, kind: "disk.smart" }, orderBy: [{ observedAt: "desc" }, { eventId: "desc" }],
+    }),
+  ]);
   return { ...summarize(row), timeline, currentSmart };
 }

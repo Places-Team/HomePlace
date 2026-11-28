@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import { prisma } from "../src/lib/db";
-import { CheckpointConflict, ingestObservations, listIncidents, readIncident } from "../src/lib/incidents/journal";
+import { CheckpointConflict, ingestObservations, journalCoverage, listIncidents, readIncident } from "../src/lib/incidents/journal";
 import { POST } from "../src/app/api/monitoring/sources/[id]/observations/route";
 
 const sourceId = "test-pve";
@@ -26,6 +26,8 @@ test("commits evidence and checkpoints atomically", async (t) => {
   await prisma.$disconnect();
   assert.equal((await ingestObservations(sourceId, replay, now)).inserted, 0);
   assert.equal((await listIncidents({}))[0].id, result.id);
+  assert.equal((await listIncidents({ state: "active" })).length, 0);
+  assert.equal((await listIncidents({ state: "recovered" }))[0].id, result.id);
   assert.equal((await readIncident(result.id))?.timeline.length, 2);
   assert.equal(await prisma.monitorObservation.count(), 3);
 
@@ -62,4 +64,9 @@ test("source route authenticates before ingesting and records a retained-journal
   assert.equal((await send("test-route", JSON.stringify(batch))).status, 200);
   assert.equal((await send("test-route", JSON.stringify({ ...batch, checkpoint: "stale" }))).status, 409);
   assert.equal(await prisma.monitorObservation.count({ where: { sourceId: "test-route", kind: "source.gap" } }), 1);
+  const [covered] = await journalCoverage(new Date());
+  assert.equal(covered.id, "test-route");
+  assert.equal(covered.stale, false);
+  assert.ok(covered.lastGap);
+  assert.equal((await journalCoverage(new Date(Date.now() + 360_000)))[0].stale, true);
 });

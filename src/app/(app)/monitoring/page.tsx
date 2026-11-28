@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { pageUser } from "@/lib/pageUser";
+import { canEdit } from "@/lib/auth";
+import { incidentCopy } from "./incidents/copy";
 // Resolved through integrations.ts, not through config.ts: these can be set in
 // the interface as well as in .env, and reading only the environment here is
 // what made a Prometheus configured from the settings page report itself as
@@ -55,6 +57,8 @@ export default async function MonitoringPage({
 }) {
   const user = await pageUser();
   const d = dict(user.locale);
+  const journalHref = "/monitoring/incidents";
+  const journalLabel = incidentCopy(user.locale).title;
   const queryParams = await searchParams;
   const range = resolveRange(queryParams.range);
 
@@ -65,6 +69,7 @@ export default async function MonitoringPage({
   if (!hasProm && !hasPve) {
     return (
       <div className="space-y-3">
+        {canEdit(user) && <Link href={journalHref} className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{journalLabel}</Link>}
         <EmptyState title={d.monitoring.noPrometheus} hint={d.monitoring.noPrometheusHint} />
         <EmptyState title={d.monitoring.noProxmox} hint={d.monitoring.noProxmoxHint} />
       </div>
@@ -112,6 +117,11 @@ export default async function MonitoringPage({
               {tab.label}
             </Link>
           ))}
+          {canEdit(user) && (
+            <Link href={journalHref} className="inline-flex min-h-11 items-center whitespace-nowrap rounded-control px-3 text-xs font-medium text-accent hover:bg-raised">
+              {journalLabel}
+            </Link>
+          )}
         </div>
       </div>
 

@@ -570,6 +570,69 @@ test("incident queue retries only failed channels and writes one authorized feed
   assert.equal(sendCalls[3].url, sendCalls[0].url);
 });
 
+test("fresh OOMs notify once per source and kind within five minutes", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const sourceId = "test-memory-notify";
+  const maintenanceSource = "test-memory-maintenance";
+  await prisma.monitorSource.createMany({ data: [{ id: sourceId }, { id: maintenanceSource }] });
+  await prisma.user.createMany({ data: [
+    { id: "oom-admin", role: "admin", name: "OOM Admin", login: "oom-admin", locale: "ru" },
+    { id: "oom-viewer", role: "viewer", name: "OOM Viewer", login: "oom-viewer", locale: "ru" },
+  ] });
+  const now = new Date();
+  const at = (seconds: number) => new Date(now.getTime() + seconds * 1000);
+  const record = (kind: "host.oom" | "host.cgroup-oom", eventId: string, seconds: number) => ({
+    kind, eventId, resourceId: "memory" as const, observedAt: at(seconds).toISOString(),
+  });
+  await ingestObservations(sourceId, { checkpoint: "1", previousCheckpoint: null, replay: false, observations: [
+    record("host.oom", "old", -301),
+    record("host.oom", "pressure", -5),
+    record("host.oom", "burst", -3),
+    record("host.cgroup-oom", "limit", -2),
+  ] }, now);
+  await ingestObservations(sourceId, { checkpoint: "2", previousCheckpoint: "1", replay: true, observations: [
+    record("host.oom", "replayed", -1),
+  ] }, now);
+  const transitions = () => prisma.incidentTransition.findMany({
+    where: { incident: { sourceId } }, orderBy: { observedAt: "asc" },
+  });
+  const queued = await transitions();
+  assert.deepEqual(queued.map(({ eventId, kind, deliveryState }) => [eventId, kind, deliveryState]), [
+    ["pressure", "observed", "pending"], ["limit", "observed", "pending"],
+  ]);
+  await ingestObservations(maintenanceSource, { checkpoint: "1", previousCheckpoint: null, replay: false, observations: [
+    record("host.oom", "maintenance-oom", -4),
+  ] }, now);
+  const maintenance = await prisma.incidentTransition.findFirstOrThrow({ where: { incident: { sourceId: maintenanceSource } } });
+  const previousSchedule = process.env.HOMEPLACE_INCIDENT_MAINTENANCE;
+  process.env.HOMEPLACE_INCIDENT_MAINTENANCE = JSON.stringify([{ sourceId: maintenanceSource, from: at(-30).toISOString(), until: at(30).toISOString() }]);
+  t.after(() => {
+    if (previousSchedule === undefined) delete process.env.HOMEPLACE_INCIDENT_MAINTENANCE;
+    else process.env.HOMEPLACE_INCIDENT_MAINTENANCE = previousSchedule;
+  });
+  const sent: Notification[] = [];
+  await dispatchIncidentTransitions(now, async (notification) => {
+    assert.ok(!notification.url?.endsWith(maintenance.incidentId));
+    if (queued.some(row => notification.url?.endsWith(row.incidentId))) sent.push(notification);
+    return { push: 1, link: 1, telegram: true, ntfy: false, webhook: false, email: false, quiet: false, suppressed: false };
+  });
+  assert.deepEqual(sent.map(item => item.urgent), [true, false]);
+  assert.notEqual(sent[0].title, sent[1].title);
+  assert.deepEqual(sent[0].channels, ["push", "link", "telegram"]);
+  const feed = await notificationFeed("oom-admin");
+  assert.ok(feed.items.some(item => item.url === sent[0].url));
+  assert.ok(!(await notificationFeed("oom-viewer")).items.some(item => item.url === sent[0].url));
+  assert.equal((await transitions())[0].deliveryState, "delivered");
+  assert.equal((await prisma.incidentTransition.findFirstOrThrow({ where: { incidentId: maintenance.incidentId } })).deliveryState, "suppressed");
+
+  await ingestObservations(sourceId, { checkpoint: "3", previousCheckpoint: "2", replay: false, observations: [
+    record("host.oom", "delayed", 0),
+    record("host.oom", "new-pressure", 298),
+  ] }, at(298));
+  assert.deepEqual((await transitions()).map(row => row.eventId), ["pressure", "limit", "new-pressure"]);
+  assert.equal((await listIncidents({ sourceId, state: "recovered" })).length, 7);
+});
+
 test("SMART keeps its last known baseline through missing data and never recovers the SATA incident", async (t) => {
   t.after(() => prisma.$disconnect());
   const kernel = "test-smart-kernel";

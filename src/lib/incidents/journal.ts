@@ -11,6 +11,7 @@ import { relatedDiskIncidents } from "./relatedIncidents";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
 const ALERT_WINDOW_MS = 5 * 60_000;
+const OOM_NOTIFICATION_INTERVAL_MS = 5 * 60_000;
 
 export class CheckpointConflict extends Error {}
 export class UnknownMonitorSource extends Error {}
@@ -136,11 +137,29 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
       await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
       inserted++;
       if (isOomEvent(kind)) {
-        await tx.infrastructureIncident.create({ data: {
+        const incident = await tx.infrastructureIncident.create({ data: {
           sourceId, resourceId, kind, openingEventId: eventId, startedAt: observedAt, lastObservedAt: observedAt,
           // Use the historical bucket for point events. There is no recovery observation.
           recoveredAt: observedAt, occurrences: 1, severity: kind === "host.oom" ? "error" : "warn", impact: "unknown",
         } });
+        if (alertableIds.has(eventId)) {
+          const recentAlert = await tx.infrastructureIncident.findFirst({
+            where: {
+              sourceId, resourceId, kind,
+              startedAt: {
+                gt: new Date(observedAt.getTime() - OOM_NOTIFICATION_INTERVAL_MS),
+                lt: new Date(observedAt.getTime() + OOM_NOTIFICATION_INTERVAL_MS),
+              },
+              transitions: { some: { kind: "observed" } },
+            },
+            select: { id: true },
+          });
+          if (!recentAlert) {
+            await tx.incidentTransition.create({ data: {
+              incidentId: incident.id, eventId, kind: "observed", observedAt, deliveryState: "pending",
+            } });
+          }
+        }
       }
       if (LINK_KINDS.includes(kind)) resources.add(resourceId);
       if (event.kind === "filesystem.sample" && age >= -30_000) {

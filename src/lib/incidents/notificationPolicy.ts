@@ -28,7 +28,7 @@ export function incidentDeliveryDecision(transition: {
   if (now.getTime() - observedAt.getTime() > 24 * 60 * 60_000) return "expired";
   if ((incident.mutedUntil && incident.mutedUntil > observedAt) ||
       maintenanceWindow(schedule, incident, observedAt) || maintenanceWindow(schedule, incident, now) ||
-      (incident.recoveredAt && kind !== "recovered" && kind !== "restart")) return "suppressed";
+      (incident.recoveredAt && kind !== "recovered" && kind !== "restart" && kind !== "observed")) return "suppressed";
   return "deliver";
 }
 
@@ -40,14 +40,20 @@ export function nextDeliveryAttempt(now: Date, attempts: number, quiet: boolean)
 
 const labels = {
   ru: { opened: "Открыт инцидент", worsened: "Проблема усилилась", recovered: "Инцидент завершён", details: "Подробности в журнале HomePlace",
-    disk: "Связь с диском", mount: "Монтирование диска", capacity: "Свободное место или inode", backup: "Резервное копирование", availability: "Доступность инфраструктуры" },
+    disk: "Связь с диском", mount: "Монтирование диска", capacity: "Свободное место или inode", backup: "Резервное копирование", availability: "Доступность инфраструктуры",
+    oom: "Нехватка памяти на хосте", cgroupOom: "Достигнут лимит памяти группы", oomBody: "Ядро Linux завершило процесс" },
   en: { opened: "Incident opened", worsened: "Incident worsened", recovered: "Incident recovered", details: "Open the HomePlace incident journal for details",
-    disk: "Disk connection", mount: "Disk mount", capacity: "Free space or inodes", backup: "Backup coverage", availability: "Infrastructure availability" },
+    disk: "Disk connection", mount: "Disk mount", capacity: "Free space or inodes", backup: "Backup coverage", availability: "Infrastructure availability",
+    oom: "Host ran out of memory", cgroupOom: "Memory group limit reached", oomBody: "The Linux kernel killed a process" },
 };
 
 export function incidentMessage(kind: string, locale: string, incidentKind: string) {
   const copy = locale === "ru" ? labels.ru : labels.en;
   if (kind === "restart") return { title: locale === "ru" ? "Обнаружен перезапуск" : "Restart detected", body: "Docker" };
+  if (kind === "observed") return {
+    title: incidentKind === "host.cgroup-oom" ? copy.cgroupOom : copy.oom,
+    body: copy.oomBody,
+  };
   const topics: Record<string, string> = { "disk.link": copy.disk, "disk.smart": "SMART", "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup, "docker.container": "Docker", "availability.docker-api": "Docker API", "media.queue": "Sonarr / Radarr" };
   const body = topics[incidentKind] ?? (incidentKind.startsWith("availability.") ? copy.availability : copy.details);
   return { title: kind === "worsened" ? copy.worsened : kind === "recovered" ? copy.recovered : copy.opened, body };

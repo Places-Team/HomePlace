@@ -22,7 +22,9 @@ Verify the mapping on the source host before enabling collection. Review it afte
 
 This collector records SATA link, controller reset, read/write, and supported ext4 observations. A user-visible incident is currently projected for a SATA loss and recovery. Other evidence is retained for subsequent journal projections. A successful SMART test does not erase a recorded SATA outage.
 
-The journal also records completed process kills reported by the kernel as `Out of memory: Killed process` or `Memory cgroup out of memory: Killed process`. These appear in Recent activity as single observations with their time and Linux journal source. The collector omits process names, PIDs, cgroup paths, and preliminary OOM diagnostics. This signal records the kernel action. Service impact and recovery require separate evidence. OOM observations are currently history only and do not send notifications.
+The journal also records completed process kills reported by the kernel as `Out of memory: Killed process` or `Memory cgroup out of memory: Killed process`. These appear in Recent activity as single observations with their time and Linux journal source. The collector omits process names, PIDs, cgroup paths, and preliminary OOM diagnostics. This signal records the kernel action. Service impact and recovery require separate evidence.
+
+Fresh OOM observations enter the incident notification queue. Host OOM is urgent and cgroup OOM is a warning. Each source and OOM type can queue one notification per five minutes of observation time. Every distinct event stays in history. Replay and observations older than five minutes stay in history, and queued notifications respect maintenance windows.
 
 ## Guest mounts and capacity
 

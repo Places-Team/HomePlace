@@ -42,10 +42,10 @@ export function nextDeliveryAttempt(now: Date, attempts: number, quiet: boolean)
 const labels = {
   ru: { opened: "Открыт инцидент", worsened: "Проблема усилилась", recovered: "Инцидент завершён", details: "Подробности в журнале HomePlace",
     disk: "Связь с диском", mount: "Монтирование диска", capacity: "Свободное место или inode", backup: "Резервное копирование", availability: "Доступность инфраструктуры", collector: "Доставка данных Linux-сборщика",
-    oom: "Нехватка памяти на хосте", cgroupOom: "Достигнут лимит памяти группы", oomBody: "Ядро Linux завершило процесс", pressure: "Устойчивое давление на память", ioPressure: "Устойчивые задержки дискового ввода-вывода", cpuPressure: "Устойчивое ожидание процессора" },
+    oom: "Нехватка памяти на хосте", cgroupOom: "Достигнут лимит памяти группы", oomBody: "Ядро Linux завершило процесс", pressure: "Устойчивое давление на память", ioPressure: "Устойчивые задержки дискового ввода-вывода", cpuPressure: "Устойчивое ожидание процессора", swapActivity: "Устойчивая выгрузка памяти в swap" },
   en: { opened: "Incident opened", worsened: "Incident worsened", recovered: "Incident recovered", details: "Open the HomePlace incident journal for details",
     disk: "Disk connection", mount: "Disk mount", capacity: "Free space or inodes", backup: "Backup coverage", availability: "Infrastructure availability", collector: "Linux collector data delivery",
-    oom: "Host ran out of memory", cgroupOom: "Memory group limit reached", oomBody: "The Linux kernel killed a process", pressure: "Sustained memory pressure", ioPressure: "Sustained disk I/O pressure", cpuPressure: "Sustained CPU contention" },
+    oom: "Host ran out of memory", cgroupOom: "Memory group limit reached", oomBody: "The Linux kernel killed a process", pressure: "Sustained memory pressure", ioPressure: "Sustained disk I/O pressure", cpuPressure: "Sustained CPU contention", swapActivity: "Sustained swap-out" },
 };
 
 const diskErrors = {
@@ -73,7 +73,7 @@ export function incidentMessage(kind: string, locale: string, incidentKind: stri
     title: incidentKind === "host.cgroup-oom" ? copy.cgroupOom : copy.oom,
     body: copy.oomBody,
   };
-  const topics: Record<string, string> = { "source.heartbeat": copy.collector, "host.memory-pressure": copy.pressure, "host.io-pressure": copy.ioPressure, "host.cpu-pressure": copy.cpuPressure, "disk.link": copy.disk, "disk.smart": "SMART", "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup, "docker.container": "Docker", "availability.docker-api": "Docker API", "media.queue": "Sonarr / Radarr" };
+  const topics: Record<string, string> = { "source.heartbeat": copy.collector, "host.memory-pressure": copy.pressure, "host.io-pressure": copy.ioPressure, "host.cpu-pressure": copy.cpuPressure, "host.swap-activity": copy.swapActivity, "disk.link": copy.disk, "disk.smart": "SMART", "filesystem.mount": copy.mount, "filesystem.capacity": copy.capacity, "backup.coverage": copy.backup, "docker.container": "Docker", "availability.docker-api": "Docker API", "media.queue": "Sonarr / Radarr" };
   const body = topics[incidentKind] ?? (incidentKind.startsWith("availability.") ? copy.availability : copy.details);
   return { title: kind === "worsened" ? copy.worsened : kind === "recovered" ? copy.recovered : copy.opened, body };
 }

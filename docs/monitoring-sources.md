@@ -34,6 +34,8 @@ This requires kernel PSI support and node exporter's pressure collector. The I/O
 
 The same range query includes `node_pressure_cpu_waiting_seconds_total`. CPU PSI measures how much time at least one runnable task waits for a CPU. A CPU warning requires every estimate to reach 20% and recovery requires every estimate to be at most 5%. CPU utilization is a separate measurement.
 
+The same query checks sustained swap-out using `rate(node_vmstat_pswpout[2m])` from node exporter's vmstat collector. A warning opens when all estimates in the ten-minute window reach 128 pages per second and recovers when all are at most 8 pages per second. The rate is shown in pages per second because Linux page size varies. Swap space already in use is a separate measurement.
+
 ## Guest mounts and capacity
 
 Before scheduling a collector, run `node scripts/monitoring/read-linux-journal.mjs collector.json --check` on the intended host. It reads the retained journal and configured mounts, reports mount identity and capacity, and exits nonzero if a configured mount cannot be confirmed or no kernel records are readable. The check does not read delivery credentials, write checkpoints, or submit observations.

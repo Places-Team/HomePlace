@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { hostPressureLabels } from "@/lib/incidents/hostPressure";
-import { pressureSignalForKind, PRESSURE_STALE_MS } from "@/lib/incidents/hostPressurePolicy";
+import { pressureSignalForKind, pressureSignals, PRESSURE_STALE_MS } from "@/lib/incidents/hostPressurePolicy";
 import { markIncidentSeen } from "@/actions/incidents";
 import { isOomEvent } from "@/lib/incidents/observations";
 import { AutoRefresh } from "@/components/AutoRefresh";
@@ -73,6 +73,7 @@ export async function IncidentJournal({ locale }: { locale: string }) {
             ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId;
           const unconfirmed = incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
           const pressureStale = pressureSignalForKind(incident.kind) && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
+          const pressureUnconfirmed = incident.kind === pressureSignals.swap.kind ? d.swapUnconfirmed : d.pressureUnconfirmed;
           const warning = incident.severity === "warn";
           const restart = incident.kind === "docker.restart";
           const observedAt = incident.recoveredAt ?? incident.lastObservedAt;
@@ -85,7 +86,7 @@ export async function IncidentJournal({ locale }: { locale: string }) {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {observed && <Badge tone={warning ? "warn" : "danger"}>{d.observed}</Badge>}
-                  {!observed && incident.status !== "recovered" && <Badge tone={warning || unconfirmed ? "warn" : "danger"}>{pressureStale ? d.pressureUnconfirmed : unconfirmed ? d.mediaQueueUnconfirmed : warning ? d.warning : d.critical}</Badge>}
+                  {!observed && incident.status !== "recovered" && <Badge tone={warning || unconfirmed ? "warn" : "danger"}>{pressureStale ? pressureUnconfirmed : unconfirmed ? d.mediaQueueUnconfirmed : warning ? d.warning : d.critical}</Badge>}
                   {incident.status === "recurring" && <Badge>{d.recurring} · {incident.occurrences}</Badge>}
                   {incident.status === "recovered" && !restart && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
                   {restart && <Badge>{d.restarted}</Badge>}

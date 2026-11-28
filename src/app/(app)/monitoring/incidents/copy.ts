@@ -19,6 +19,9 @@ const en = {
   ioPressureCheck: "Review storage latency and disk activity on this host.",
   cpuPressure: "Sustained CPU contention", cpuPressureWindow: "CPU wait over 10 min",
   cpuPressureCheck: "Check which processes or containers compete for CPU and review their CPU limits.",
+  swapActivity: "Sustained swap-out", swapActivityWindow: "Pages written to swap over 10 min",
+  swapActivityCheck: "Check memory pressure and which processes are using the most RAM.",
+  pagesPerSecond: "pages/s", swapUnconfirmed: "Current swap activity unconfirmed",
   memoryPressure: "Sustained memory pressure", pressureUnconfirmed: "Current pressure unconfirmed",
   pressureWindow: "Full memory stalls over 10 min", pressureCheck: "Review memory usage and swap activity on this host.",
   coverage: "Source coverage", noSource: "No kernel journal source configured",
@@ -103,6 +106,9 @@ const ru: typeof en = {
   ioPressureCheck: "Проверьте задержку накопителей и нагрузку на диски этого хоста.",
   cpuPressure: "Устойчивое ожидание процессора", cpuPressureWindow: "Ожидание процессора за 10 мин",
   cpuPressureCheck: "Проверьте, какие процессы и контейнеры конкурируют за CPU, и проверьте их лимиты.",
+  swapActivity: "Устойчивая выгрузка памяти в swap", swapActivityWindow: "Выгрузка страниц в swap за 10 мин",
+  swapActivityCheck: "Проверьте давление на память и расход памяти по процессам.",
+  pagesPerSecond: "стр./с", swapUnconfirmed: "Текущая активность swap не подтверждена",
   memoryPressure: "Устойчивое давление на память", pressureUnconfirmed: "Текущее давление не подтверждено",
   pressureWindow: "Полный простой из-за памяти за 10 мин", pressureCheck: "Проверьте расход памяти и активность swap на хосте.",
   coverage: "Источники данных", noSource: "Источник журнала ядра не настроен",
@@ -179,6 +185,7 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (kind === "host.swap-activity") return copy.swapActivity;
   if (kind === "source.heartbeat") return copy.sourceSilence;
   if (isDiskErrorEvent(kind)) return copy.events[kind];
   if (kind === "host.cpu-pressure") return copy.cpuPressure;

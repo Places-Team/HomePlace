@@ -83,6 +83,8 @@ test("Prometheus host pressure signals recover independently on sustained low re
         values: values.map(([time]) => [time, mode === "io-low" || mode === "all-low" ? "0.003" : "0.07"]) },
       { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "cpu" },
         values: values.map(([time]) => [time, mode === "all-low" ? "0.03" : "0.24"]) },
+      { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "swap" },
+        values: values.map(([time]) => [time, mode === "swap-low" ? "4" : "160"]) },
     ];
     response.end(JSON.stringify({ status: "success", data: { resultType: "matrix", result } }));
   });
@@ -100,10 +102,12 @@ test("Prometheus host pressure signals recover independently on sustained low re
   assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_memory_stalled_seconds_total/);
   assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_io_stalled_seconds_total/);
   assert.match(queryShape?.expression ?? "", /rate\(node_pressure_cpu_waiting_seconds_total/);
+  assert.match(queryShape?.expression ?? "", /rate\(node_vmstat_pswpout/);
   const [incident] = await listIncidents({ sourceId: pressureSignals.memory.sourceId, state: "active" });
   const [io] = await listIncidents({ sourceId: pressureSignals.io.sourceId, state: "active" });
   const [cpu] = await listIncidents({ sourceId: pressureSignals.cpu.sourceId, state: "active" });
-  assert.ok(incident && io && cpu);
+  const [swap] = await listIncidents({ sourceId: pressureSignals.swap.sourceId, state: "active" });
+  assert.ok(incident && io && cpu && swap);
   await collect(0);
   await collect(1);
   mode = "gap";
@@ -133,6 +137,12 @@ test("Prometheus host pressure signals recover independently on sustained low re
   assert.equal(cpuDetail?.recoveredAt?.getTime(), at(8).getTime());
   assert.deepEqual(cpuDetail?.timeline.map(row => row.kind), ["host.cpu-pressure-sample", "host.cpu-pressure-sample"]);
   assert.equal(await prisma.incidentTransition.count({ where: { incidentId: cpu.id, kind: "opened" } }), 1);
+  assert.equal((await readIncident(swap.id))?.recoveredAt, null);
+  mode = "swap-low";
+  await collect(9);
+  const swapDetail = await readIncident(swap.id);
+  assert.equal(swapDetail?.recoveredAt?.getTime(), at(9).getTime());
+  assert.deepEqual(swapDetail?.timeline.map(row => JSON.parse(row.facts).minimum), [160, 4]);
 });
 
 test("disk errors keep individual records and rate limit live alerts per device", async (t) => {

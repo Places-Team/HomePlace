@@ -15,6 +15,10 @@ export const pressureSignals = {
     kind: "host.cpu-pressure", sampleKind: "host.cpu-pressure-sample", sourceId: "internal:cpu-pressure",
     metric: "node_pressure_cpu_waiting_seconds_total", warning: 0.20, recovery: 0.05,
   },
+  swap: {
+    kind: "host.swap-activity", sampleKind: "host.swap-activity-sample", sourceId: "internal:swap-activity",
+    metric: "node_vmstat_pswpout", warning: 128, recovery: 8,
+  },
 } as const;
 export type PressureType = keyof typeof pressureSignals;
 export const pressureTypes = Object.keys(pressureSignals) as PressureType[];
@@ -25,7 +29,7 @@ export function pressureSignalForKind(kind: string) {
   return Object.values(pressureSignals).find(signal => signal.kind === kind);
 }
 const minute = 60_000;
-const rate = z.number().min(0).max(1);
+const rate = z.number().finite().nonnegative();
 const label = z.string().min(1).max(100).regex(/^[\p{L}\p{N} ._:[\]-]+$/u);
 const evidence = z.object({ label, minimum: rate, maximum: rate }).strict();
 export type HostPressure = NonNullable<ReturnType<typeof assessHostPressure>>;
@@ -36,9 +40,10 @@ export function assessHostPressure(series: Series, end: number) {
   const instance = label.safeParse(series.metric.instance);
   if (!instance.success || !series.metric.job || series.points.length !== PRESSURE_WINDOW_MINUTES + 1) return null;
   const start = end - PRESSURE_WINDOW_MINUTES * minute;
+  const maximumSample = type === "swap" ? Infinity : 1;
   const values: number[] = [];
   for (const [index, [time, value]] of series.points.entries()) {
-    if (time !== start + index * minute || !Number.isFinite(value) || value < 0 || value > 1) return null;
+    if (time !== start + index * minute || !Number.isFinite(value) || value < 0 || value > maximumSample) return null;
     values.push(value);
   }
   const minimum = Math.min(...values);

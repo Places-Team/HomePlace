@@ -42,10 +42,12 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const media = incident.openingObservation?.kind === "media.queue-observation" ? decodeMediaQueueEvidence(incident.openingObservation.facts) : null;
   const pressureSignal = pressureSignalForKind(incident.kind);
   const pressureCheck = pressureSignal === pressureSignals.cpu ? d.cpuPressureCheck
+    : pressureSignal === pressureSignals.swap ? d.swapActivityCheck
     : pressureSignal === pressureSignals.io ? d.ioPressureCheck : d.pressureCheck;
   const pressure = pressureSignal && incident.openingObservation?.kind === pressureSignal.sampleKind
     ? decodeHostPressure(incident.openingObservation.facts) : null;
   const pressureStale = pressure && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
+  const pressureUnconfirmed = pressureSignal === pressureSignals.swap ? d.swapUnconfirmed : d.pressureUnconfirmed;
   const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
   const observed = incident.status === "observed";
@@ -96,7 +98,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {pressure?.label ?? media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? (isOomEvent(incident.kind) ? incident.sourceId : incident.resourceId)}</h1>
           {observed && <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{d.observed}</Badge>}
-          {!observed && !restart && <Badge tone={incident.recoveredAt ? "ok" : media || pressure ? "warn" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : pressureStale ? d.pressureUnconfirmed : mediaStale ? d.mediaQueueUnconfirmed : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
+          {!observed && !restart && <Badge tone={incident.recoveredAt ? "ok" : media || pressure ? "warn" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : pressureStale ? pressureUnconfirmed : mediaStale ? d.mediaQueueUnconfirmed : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
         </div>
       </header>
       <div id="incident-review" className="flex scroll-mt-24 flex-wrap items-center gap-3">
@@ -165,6 +167,7 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
     return !reading ? copy.missing : reading.status === "missing" ? copy.sourceSilence : copy.current;
   }
   const pressureWindows: Record<string, string> = {
+    [pressureSignals.swap.sampleKind]: copy.swapActivityWindow,
     [pressureSignals.cpu.sampleKind]: copy.cpuPressureWindow,
     [pressureSignals.io.sampleKind]: copy.ioPressureWindow,
     [pressureSignals.memory.sampleKind]: copy.pressureWindow,
@@ -172,7 +175,11 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
   const pressureWindow = pressureWindows[event.kind];
   if (pressureWindow) {
     const reading = decodeHostPressure(event.facts);
-    return reading ? `${pressureWindow} · ${percent(reading.minimum * 100, 1)} – ${percent(reading.maximum * 100, 1)}` : copy.missing;
+    if (!reading) return copy.missing;
+    if (event.kind === pressureSignals.swap.sampleKind) {
+      return `${pressureWindow} · ${reading.minimum.toFixed(1)} – ${reading.maximum.toFixed(1)} ${copy.pagesPerSecond}`;
+    }
+    return `${pressureWindow} · ${percent(reading.minimum * 100, 1)} – ${percent(reading.maximum * 100, 1)}`;
   }
   if (event.kind === "host.oom" || event.kind === "host.cgroup-oom") return incidentTitle(event.kind, copy);
   if (event.kind === "media.queue-observation") {

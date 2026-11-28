@@ -23,6 +23,19 @@ test("disk write latency keeps device identity and uses seconds per operation", 
   assert.equal(assessHostPressure(disk("", 0.070), end), null);
 });
 
+test("read latency uses its own identity and rejects idle or incomplete windows", () => {
+  const sample = series(0.050);
+  const read = { ...sample, metric: { ...sample.metric, homeplace_psi: "read-latency", device: "sda" } };
+  const write = { ...read, metric: { ...read.metric, homeplace_psi: "write-latency" } };
+  const slow = assessHostPressure(read, end);
+  assert.equal(slow?.state, "problem");
+  assert.equal(slow?.reading.label, "dockerhub:9100 · sda");
+  assert.notEqual(slow?.resourceId, assessHostPressure(write, end)?.resourceId);
+  assert.equal(assessHostPressure({ ...read, points: read.points.slice(1) }, end), null);
+  assert.equal(assessHostPressure({ ...read, metric: { ...read.metric, device: "/dev/sda" } }, end), null);
+  assert.equal(assessHostPressure({ ...read, points: series(0.02).points }, end)?.state, "ok");
+});
+
 test("only a complete ten-minute window confirms pressure or recovery", () => {
   assert.equal(assessHostPressure(series(0.08), end)?.state, "problem");
   assert.equal(assessHostPressure(series(0.002), end)?.state, "ok");

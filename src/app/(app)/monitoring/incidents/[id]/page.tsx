@@ -46,13 +46,15 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const pressureSignal = pressureSignalForKind(incident.kind);
   const pressureCheck = pressureSignal === pressureSignals.cpu ? d.cpuPressureCheck
     : pressureSignal === pressureSignals.swap ? d.swapActivityCheck
+    : pressureSignal === pressureSignals["read-latency"] ? d.diskReadCheck
     : pressureSignal === pressureSignals["write-latency"] ? d.diskWriteCheck
     : pressureSignal === pressureSignals.io ? d.ioPressureCheck : d.pressureCheck;
   const pressure = pressureSignal && incident.openingObservation?.kind === pressureSignal.sampleKind
     ? decodeHostPressure(incident.openingObservation.facts) : null;
   const pressureStale = pressure && now.getTime() - incident.lastObservedAt.getTime() >= PRESSURE_STALE_MS;
   const pressureUnconfirmed = pressureSignal === pressureSignals.swap ? d.swapUnconfirmed
-    : pressureSignal === pressureSignals["write-latency"] ? d.diskWriteUnconfirmed : d.pressureUnconfirmed;
+    : pressureSignal === pressureSignals["write-latency"] ? d.diskWriteUnconfirmed
+    : pressureSignal === pressureSignals["read-latency"] ? d.diskReadUnconfirmed : d.pressureUnconfirmed;
   const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
   const observed = incident.status === "observed";
@@ -181,6 +183,7 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
     return !reading ? copy.missing : reading.status === "missing" ? copy.sourceSilence : copy.current;
   }
   const pressureWindows: Record<string, string> = {
+    [pressureSignals["read-latency"].sampleKind]: copy.diskReadWindow,
     [pressureSignals["write-latency"].sampleKind]: copy.diskWriteWindow,
     [pressureSignals.swap.sampleKind]: copy.swapActivityWindow,
     [pressureSignals.cpu.sampleKind]: copy.cpuPressureWindow,
@@ -191,7 +194,7 @@ function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typ
   if (pressureWindow) {
     const reading = decodeHostPressure(event.facts);
     if (!reading) return copy.missing;
-    if (event.kind === pressureSignals["write-latency"].sampleKind) {
+    if (event.kind === pressureSignals["read-latency"].sampleKind || event.kind === pressureSignals["write-latency"].sampleKind) {
       return `${pressureWindow} · ${latency(reading.minimum * 1000)} – ${latency(reading.maximum * 1000)}`;
     }
     if (event.kind === pressureSignals.swap.sampleKind) {

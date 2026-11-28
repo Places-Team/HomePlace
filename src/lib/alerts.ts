@@ -4,6 +4,8 @@ import { telegramConfig } from "./integrations";
 import { inQuietHours } from "./quietHours";
 import { appUrl } from "./config";
 import { notify } from "./notify";
+import { HTTP_SOURCE } from "./incidents/httpJournal";
+import { maintenanceWindow } from "./incidents/notificationPolicy";
 
 /**
  * Turning probe results into notifications.
@@ -14,7 +16,7 @@ import { notify } from "./notify";
  * notifier that reports each of those becomes noise you learn to ignore.
  */
 
-type Watched = { id: string; title: string; ok: boolean; error: string | null };
+type Watched = { id: string; title: string; ok: boolean; error: string | null; http: boolean };
 const ESCALATION_AFTER_MS = 30 * 60_000;
 const ESCALATION_INTERVAL_MS = 60 * 60_000;
 
@@ -45,7 +47,7 @@ export async function processAlerts(current: Watched[]): Promise<void> {
       // Recovery is only worth a message if the outage itself was reported —
       // otherwise it announces the end of something nobody heard about.
       if (item.ok && wasNotifiedDown && (cfg?.notifyRecovery ?? true)) {
-        await deliver(`✅ <b>${escapeHtml(item.title)}</b> is back online`, quietHours, item.id, "up");
+        await deliver(`✅ <b>${escapeHtml(item.title)}</b> is back online`, quietHours, item, "up");
       }
       continue;
     }
@@ -61,7 +63,7 @@ export async function processAlerts(current: Watched[]): Promise<void> {
         await deliver(
           `🚨 <b>${escapeHtml(item.title)}</b> is still unavailable (${Math.floor(downForMs / 60_000)} min)\n${appUrl()}`,
           quietHours,
-          item.id,
+          item,
           "down",
           true,
         );
@@ -80,7 +82,7 @@ export async function processAlerts(current: Watched[]): Promise<void> {
         detail +
         `\n${appUrl()}`,
       quietHours,
-      item.id,
+      item,
       "down"
     );
   }
@@ -94,7 +96,18 @@ export async function processAlerts(current: Watched[]): Promise<void> {
  * arriving at 08:00 about services that already recovered is precisely the
  * noise quiet hours exist to prevent; the event feed still has the full story.
  */
-async function deliver(text: string, quietHours: string, itemId: string, state: "up" | "down", escalation = false): Promise<void> {
+async function deliver(text: string, quietHours: string, item: Watched, state: "up" | "down", escalation = false): Promise<void> {
+  const itemId = item.id;
+  const now = new Date();
+  const incident = item.http ? await prisma.infrastructureIncident.findFirst({
+    where: {
+      sourceId: HTTP_SOURCE, resourceId: itemId, kind: "network.http",
+      recoveredAt: state === "down" ? null : { gte: new Date(now.getTime() - 300_000), lte: now },
+    },
+    orderBy: { lastObservedAt: "desc" },
+  }) : null;
+  if (incident && ((incident.mutedUntil && incident.mutedUntil > now) ||
+      maintenanceWindow(process.env.HOMEPLACE_INCIDENT_MAINTENANCE, incident, now))) return;
   const quiet = inQuietHours(quietHours);
   if (!quiet) {
     // Every configured route at once. They fail differently — push needs a
@@ -106,7 +119,7 @@ async function deliver(text: string, quietHours: string, itemId: string, state: 
       severity: state === "down" ? "error" : "info",
       type: state,
       tag: `item-${itemId}`,
-      url: "/events",
+      url: incident ? `/monitoring/incidents/${encodeURIComponent(incident.id)}` : "/events",
       urgent: state === "down",
     });
 

@@ -3,6 +3,8 @@ import { prisma } from "./db";
 import { settings } from "./config";
 import { listContainers } from "./docker";
 import { processAlerts } from "./alerts";
+import { probeHttp } from "./httpProbe";
+import { recordHttpIncident } from "./incidents/httpJournal";
 import { evaluateRules } from "./rules";
 import { processReminders } from "./reminders";
 import { startPlantReminderScheduler } from "./plantReminders";
@@ -137,10 +139,10 @@ async function probeDue(): Promise<void> {
   // Everything watched, seeded with what was already known. Tiles that are not
   // due this tick still take part in alerting: an outage does not pause because
   // the check interval is five minutes.
-  const latest = new Map<string, { id: string; title: string; ok: boolean; error: string | null }>();
+  const latest = new Map<string, Parameters<typeof processAlerts>[0][number]>();
   for (const item of items) {
     const last = latestChecks.get(item.id);
-    if (last) latest.set(item.id, { id: item.id, title: item.title, ok: last.ok, error: last.error });
+    if (last) latest.set(item.id, { id: item.id, title: item.title, ok: last.ok, error: last.error, http: item.checkKind !== "docker" });
   }
 
   const now = Date.now();
@@ -158,25 +160,24 @@ async function probeDue(): Promise<void> {
   await Promise.all(
     due.map(async (item) => {
       const previous = latestChecks.get(item.id)?.ok ?? null;
-      const result =
-        item.checkKind === "docker"
-          ? probeContainer(item.containerName, item.hostKey, containers)
-          : await probeHttp(item.checkUrl || item.internalUrl || item.url);
+      const http = item.checkKind !== "docker" ? await probeHttp(item.checkUrl || item.internalUrl || item.url) : null;
+      const result = http ?? probeContainer(item.containerName, item.hostKey, containers);
 
       const at = new Date();
-      await prisma.uptimeCheck.create({
-        data: {
+      await prisma.$transaction(async tx => {
+        await tx.uptimeCheck.create({ data: {
           itemId: item.id,
           at,
           ok: result.ok,
           latency: result.latency ?? null,
           status: result.status ?? null,
           error: result.error?.slice(0, 300) ?? null,
-        },
+        } });
+        if (http) await recordHttpIncident(tx, item, http, at);
       });
       latestChecks.set(item.id, { at, ok: result.ok, error: result.error?.slice(0, 300) ?? null });
 
-      latest.set(item.id, { id: item.id, title: item.title, ok: result.ok, error: result.error ?? null });
+      latest.set(item.id, { id: item.id, title: item.title, ok: result.ok, error: result.error ?? null, http: http !== null });
 
       // Only transitions become events. Writing one row per probe would bury
       // the feed under thousands of "still fine" entries.
@@ -200,25 +201,6 @@ async function probeDue(): Promise<void> {
     await processAlerts([...latest.values()]);
   } catch (e) {
     console.error("alert processing failed:", e);
-  }
-}
-
-async function probeHttp(url: string | null | undefined): Promise<ProbeResult> {
-  if (!url) return { ok: false, error: "no address to check" };
-  const started = Date.now();
-  try {
-    const res = await fetch(url, {
-      redirect: "manual",
-      cache: "no-store",
-      signal: AbortSignal.timeout(8000),
-      headers: { "user-agent": "HomePlace/monitor" },
-    });
-    // Anything that answers is up. A login page returning 401, or a redirect to
-    // one, still proves the service is alive — which is what the dot means.
-    const ok = res.status < 500;
-    return { ok, latency: Date.now() - started, status: res.status };
-  } catch (e) {
-    return { ok: false, latency: Date.now() - started, error: e instanceof Error ? e.message : String(e) };
   }
 }
 

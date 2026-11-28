@@ -119,3 +119,9 @@ HomePlace uses the configured read-only Docker inventory endpoints every minute.
 Use `HOMEPLACE_DOCKER_IGNORED` for intentional stops, as a comma-separated list of `host-key/container-name` pairs. The journal keeps earlier records. Container alerts use the existing Containers notification policy and configured delivery channels. The incident link opens for owners and administrators.
 
 Docker API availability is tracked per configured host. Two consecutive failed inventory polls open a separate incident. The source status distinguishes unavailable API, access denied, and invalid inventory response. A fresh valid inventory closes the API incident, including an empty inventory. Only a fresh observation of the specific container can close its incident. The separate Containers page can display briefly cached inventory while the endpoint is unavailable.
+
+## HTTP service checks
+
+Existing HTTP checks record DNS, timeout, TLS, connection and server failures in the incident journal. HTTP gateway responses, including a Cloudflare 522 with matching response headers, retain their status code. The check runs from the HomePlace server and measures reachability at the configured endpoint. Redirects are not followed. An authorization response can establish reachability without confirming that a user can sign in or perform an operation.
+
+The journal retains brief failures while notification timing follows the existing uptime alert settings. Those alerts link to the incident and respect its mute and scheduled maintenance. The incident evidence contains a check label, category and optional HTTP status. Response bodies, exception messages and request addresses stay out of the evidence.

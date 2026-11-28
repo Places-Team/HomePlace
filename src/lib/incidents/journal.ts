@@ -182,7 +182,9 @@ export async function readIncident(id: string) {
     : row.kind.startsWith("availability.") ? "availability.sample"
     : row.kind.startsWith("backup.") ? "backup.sample"
     : row.kind === "disk.smart" ? "disk.smart-reading"
-    : row.kind.startsWith("docker.") ? "docker.observation" : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation"] };
+    : row.kind.startsWith("docker.") ? "docker.observation"
+    : row.kind === "network.http" ? "network.observation"
+    : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation"] };
   const [recent, legacySmart, linkedSmart, openingObservation] = await Promise.all([
     prisma.monitorObservation.findMany({
       where: {

@@ -23,8 +23,29 @@ import { listFilesystemReadings } from "../src/lib/incidents/filesystems";
 import { recordDockerPoll, DOCKER_SOURCE } from "../src/lib/incidents/dockerJournal";
 import { collectDockerHealth } from "../src/lib/containerHealth";
 import { listContainers } from "../src/lib/docker";
+import { decodeHttpEvidence, HTTP_SOURCE, recordHttpIncident } from "../src/lib/incidents/httpJournal";
 
 const sourceId = "test-pve";
+
+test("HTTP incident preserves the changing failure, records recovery, and omits raw errors", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const item = { id: "probe-fixture", title: "Service" };
+  const base = new Date("2026-11-29T14:00:00Z");
+  const observe = (minute: number, reading: Parameters<typeof recordHttpIncident>[2]) =>
+    prisma.$transaction(tx => recordHttpIncident(tx, item, reading, new Date(base.getTime() + minute * 60_000)));
+  await observe(0, { ok: false, kind: "dns", error: "private text" });
+  await observe(1, { ok: false, kind: "dns" });
+  await observe(2, { ok: false, kind: "http-gateway", status: 522 });
+  await observe(3, { ok: false, kind: "missing-address" });
+  const [open] = await listIncidents({ sourceId: HTTP_SOURCE, state: "active" });
+  assert.ok(open);
+  await observe(4, { ok: true, kind: "http-auth", status: 401 });
+  const incident = await readIncident(open.id);
+  assert.equal(incident?.recoveredAt?.toISOString(), "2026-11-29T14:04:00.000Z");
+  assert.deepEqual(incident?.timeline.map(row => decodeHttpEvidence(row.facts)?.kind), ["dns", "http-gateway", "http-auth"]);
+  assert.doesNotMatch(JSON.stringify(incident?.timeline), /private text/);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: open.id, deliveryState: "pending" } }), 0);
+});
 
 test("Docker API loss is separate from container evidence and ignores the dashboard cache", async (t) => {
   let mode = "unhealthy";

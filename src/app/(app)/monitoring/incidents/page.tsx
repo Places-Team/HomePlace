@@ -8,6 +8,7 @@ import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
 import { dockerIncidentLabels, DOCKER_SOURCE } from "@/lib/incidents/dockerJournal";
+import { httpIncidentLabels, HTTP_SOURCE } from "@/lib/incidents/httpJournal";
 import { listSmartReadings } from "@/lib/incidents/smartHistory";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
@@ -28,9 +29,11 @@ export default async function IncidentJournalPage() {
     listAvailability(now), listBackupReadings(now), listSmartReadings(now),
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
-  const dockerLabels = await dockerIncidentLabels(
-    [...active, ...recovered].filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId),
-  );
+  const incidents = [...active, ...recovered];
+  const [dockerLabels, httpLabels] = await Promise.all([
+    dockerIncidentLabels(incidents.filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId)),
+    httpIncidentLabels(incidents.filter(row => row.sourceId === HTTP_SOURCE).map(row => row.openingEventId)),
+  ]);
   const restarts = recovered.filter(row => row.kind === "docker.restart");
   const sections = [
     { title: d.active, empty: d.noneActive, incidents: active },
@@ -54,7 +57,7 @@ export default async function IncidentJournalPage() {
                   <Link href={`/monitoring/incidents/${incident.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="min-w-0">
                       <div className="break-words text-sm font-medium">
-                        {incidentTitle(incident.kind, d)} · {dockerLabels.get(incident.openingEventId) ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
+                        {incidentTitle(incident.kind, d)} · {dockerLabels.get(incident.openingEventId) ?? httpLabels.get(incident.openingEventId) ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
                       </div>
                       <time dateTime={incident.lastObservedAt.toISOString()} className="text-sm text-muted">{time.format(incident.lastObservedAt)}</time>
                     </div>

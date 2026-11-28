@@ -8,6 +8,8 @@ import { decodeAvailability } from "@/lib/incidents/availability";
 import { decodeBackup } from "@/lib/incidents/backups";
 import { decodeDockerEvidence } from "@/lib/incidents/dockerJournal";
 import { decodeHttpEvidence } from "@/lib/incidents/httpJournal";
+import { decodeMediaQueueEvidence } from "@/lib/incidents/mediaQueuePolicy";
+import { MEDIA_QUEUE_STALE_MS } from "@/lib/incidents/mediaQueue";
 import { decodeSmartReading } from "@/lib/incidents/smartHistory";
 import { evaluateFilesystem } from "@/lib/incidents/hostSources";
 import { bytes, percent } from "@/lib/format";
@@ -34,11 +36,13 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
   const openingSmart = incident.openingObservation?.kind === "disk.smart-reading" ? decodeSmartReading(incident.openingObservation.facts) : null;
   const docker = incident.openingObservation?.kind === "docker.observation" ? decodeDockerEvidence(incident.openingObservation.facts) : null;
   const http = incident.openingObservation?.kind === "network.observation" ? decodeHttpEvidence(incident.openingObservation.facts) : null;
+  const media = incident.openingObservation?.kind === "media.queue-observation" ? decodeMediaQueueEvidence(incident.openingObservation.facts) : null;
+  const mediaStale = media && !incident.recoveredAt && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS;
   const restart = incident.kind === "docker.restart";
-  const nextAction = http ? d.httpCheck : docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
+  const nextAction = media ? d.mediaQueueCheck : http ? d.httpCheck : docker ? d.dockerCheck : openingSmart ? d.smartCheck : openingBackup ? d.backupCheck : openingAvailability ? openingAvailability.target === "guest" ? d.guestCheck : d.availabilityCheck
     : incident.kind === "filesystem.mount" ? d.mountCheck : incident.kind === "filesystem.capacity" ? d.capacityCheck : d.check;
   const metadata = [
-    http ? [d.probeLocation, d.homeplaceServer] : [d.source, docker?.host ?? incident.sourceId], ...(restart ? [] : [[d.severity, incident.severity === "warn" ? d.warning : d.critical]]), [d.impact, d.unknown],
+    http ? [d.probeLocation, d.homeplaceServer] : [d.source, media?.instance ?? docker?.host ?? incident.sourceId], ...(restart ? [] : [[d.severity, incident.severity === "warn" ? d.warning : d.critical]]), [d.impact, d.unknown],
     [d.started, time.format(incident.startedAt)], [d.last, time.format(incident.lastObservedAt)],
     ...(incident.recoveredAt && !restart ? [[d.restored, time.format(incident.recoveredAt)]] : []),
     ...(incident.occurrences > 1 ? [[d.repeat, incident.occurrences]] : []),
@@ -52,8 +56,8 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <header>
         <Link href="/monitoring/incidents" className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.title}</Link>
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? incident.resourceId}</h1>
-          {!restart && <Badge tone={incident.recoveredAt ? "ok" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
+          <h1 className="min-w-0 break-words text-xl font-semibold tracking-tight">{incidentTitle(incident.kind, d)} · {media?.label ?? http?.label ?? docker?.label ?? openingReading?.path ?? openingAvailability?.label ?? openingBackup?.label ?? openingSmart?.label ?? incident.resourceId}</h1>
+          {!restart && <Badge tone={incident.recoveredAt ? "ok" : media ? "warn" : "danger"}>{incident.recoveredAt ? openingSmart ? d.smartSettled : d.restored : mediaStale ? d.mediaQueueUnconfirmed : incident.status === "recurring" ? d.recurring : d.active}</Badge>}
         </div>
       </header>
       <div className="flex flex-wrap items-center gap-3">
@@ -104,6 +108,7 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
       <Card as="section">
         <CardHeader title={d.nextAction} />
         <p className="px-4 py-3 text-sm">{nextAction}</p>
+        {media && <Link href="/media?tab=downloads" className="mx-4 mb-2 inline-flex min-h-11 items-center text-sm text-accent hover:underline">{d.mediaQueueLink}</Link>}
       </Card>
     </div>
   );
@@ -115,6 +120,12 @@ function SmartTimelineReading({ facts, copy }: { facts: string; copy: ReturnType
 }
 
 function eventLabel(event: { kind: string; facts: string }, copy: ReturnType<typeof incidentCopy>) {
+  if (event.kind === "media.queue-observation") {
+    const reading = decodeMediaQueueEvidence(event.facts);
+    if (!reading) return copy.unknown;
+    const status = copy.mediaQueueStates[reading.state];
+    return reading.reason ? `${status} · ${copy.mediaQueueReasons[reading.reason]}` : status;
+  }
   if (event.kind === "network.observation") {
     const reading = decodeHttpEvidence(event.facts);
     if (!reading) return copy.unknown;

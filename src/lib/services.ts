@@ -454,6 +454,26 @@ export async function arrConfig(): Promise<ArrInstance[]> {
   );
 }
 
+/** Read bounded queue pages from a directly configured Sonarr or Radarr instance. */
+export async function readArrQueue(instance: ArrInstance): Promise<Record<string, unknown>[]> {
+  const records: Record<string, unknown>[] = [];
+  const pageSize = 100;
+  for (let page = 1; page <= 3; page++) {
+    const include = instance.kind === "sonarr" ? "includeSeries=true&includeUnknownSeriesItems=true" : "includeMovie=true&includeUnknownMovieItems=true";
+    const payload = await get<{ records?: unknown; totalRecords?: unknown }>({
+      url: `${instance.url}/api/v3/queue?page=${page}&pageSize=${pageSize}&${include}`,
+      headers: { "x-api-key": instance.apiKey }, timeout: 5000,
+    });
+    if (!Array.isArray(payload?.records)) break;
+    for (const row of payload.records.slice(0, pageSize)) {
+      if (row && typeof row === "object" && !Array.isArray(row)) records.push(row as Record<string, unknown>);
+    }
+    if (payload.records.length < pageSize ||
+        (typeof payload.totalRecords === "number" && payload.totalRecords <= page * pageSize)) break;
+  }
+  return records;
+}
+
 export async function saveArr(instances: ArrInstance[]): Promise<void> {
   const existing = await getSetting<ArrInstance[]>(KEY.arr, []);
   await setSetting(

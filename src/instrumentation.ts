@@ -17,5 +17,7 @@ export async function register() {
     startSmartCollector();
     const { startContainerHealthCollector } = await import("./lib/containerHealth");
     startContainerHealthCollector();
+    const { startMediaQueueCollector } = await import("./lib/incidents/mediaQueue");
+    startMediaQueueCollector();
   }
 }

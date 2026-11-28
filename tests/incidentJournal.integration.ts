@@ -24,8 +24,56 @@ import { recordDockerPoll, DOCKER_SOURCE } from "../src/lib/incidents/dockerJour
 import { collectDockerHealth } from "../src/lib/containerHealth";
 import { listContainers } from "../src/lib/docker";
 import { decodeHttpEvidence, HTTP_SOURCE, recordHttpIncident } from "../src/lib/incidents/httpJournal";
+import { collectMediaQueue, MEDIA_QUEUE_SOURCE } from "../src/lib/incidents/mediaQueue";
+import { saveArr } from "../src/lib/services";
+import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy";
 
 const sourceId = "test-pve";
+
+test("Arr queue incidents persist through missing data and recover on an explicit import", async (t) => {
+  let mode = "problem";
+  const fixture = createServer((request, response) => {
+    assert.match(request.url ?? "", /^\/api\/v3\/queue\?/);
+    response.setHeader("content-type", "application/json");
+    if (mode === "offline") return response.writeHead(503).end("{}");
+    const records = mode === "empty" ? [] : [{
+      id: 17, downloadId: "sensitive-id", title: "private release",
+      series: { title: "Fixture series" }, trackedDownloadState: mode === "imported" ? "imported" : "importBlocked",
+      ...(mode === "problem" ? { trackedDownloadStatus: "warning", errorMessage: "private tracker URL" } : { trackedDownloadStatus: "ok" }),
+    }];
+    response.end(JSON.stringify({ records, totalRecords: records.length }));
+  });
+  fixture.listen(0, "127.0.0.1");
+  await once(fixture, "listening");
+  const address = fixture.address();
+  assert.ok(address && typeof address !== "string");
+  t.after(async () => {
+    await saveArr([]);
+    fixture.closeAllConnections();
+    await new Promise<void>((resolve, reject) => fixture.close(error => error ? reject(error) : resolve()));
+    await prisma.$disconnect();
+  });
+  await saveArr([{ kind: "sonarr", label: "Fixture Sonarr", url: `http://127.0.0.1:${address.port}`, apiKey: "fixture-key" }]);
+  const base = new Date();
+  const at = (minutes: number) => new Date(base.getTime() + minutes * 60_000);
+  await collectMediaQueue(at(0));
+  await collectMediaQueue(at(2));
+  const [open] = await listIncidents({ sourceId: MEDIA_QUEUE_SOURCE, state: "active" });
+  assert.ok(open);
+  assert.deepEqual((await readIncident(open.id))?.timeline.map(row => decodeMediaQueueEvidence(row.facts)?.state), ["import-blocked"]);
+  mode = "offline";
+  await collectMediaQueue(at(4));
+  mode = "empty";
+  await collectMediaQueue(at(6));
+  assert.equal((await readIncident(open.id))?.recoveredAt, null);
+  mode = "imported";
+  await collectMediaQueue(at(8));
+  const closed = await readIncident(open.id);
+  assert.equal(closed?.recoveredAt?.getTime(), at(8).getTime());
+  assert.deepEqual(closed?.timeline.map(row => decodeMediaQueueEvidence(row.facts)?.state), ["import-blocked", "imported"]);
+  assert.doesNotMatch(JSON.stringify(closed?.timeline), /sensitive-id|private tracker URL|private release|fixture-key/);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: open.id } }), 2);
+});
 
 test("HTTP incident preserves the changing failure, records recovery, and omits raw errors", async (t) => {
   t.after(() => prisma.$disconnect());

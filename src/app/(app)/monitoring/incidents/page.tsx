@@ -9,6 +9,7 @@ import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
 import { dockerIncidentLabels, DOCKER_SOURCE } from "@/lib/incidents/dockerJournal";
 import { httpIncidentLabels, HTTP_SOURCE } from "@/lib/incidents/httpJournal";
+import { mediaIncidentLabels, MEDIA_QUEUE_SOURCE, MEDIA_QUEUE_STALE_MS } from "@/lib/incidents/mediaQueue";
 import { listSmartReadings } from "@/lib/incidents/smartHistory";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
@@ -30,9 +31,10 @@ export default async function IncidentJournalPage() {
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   const incidents = [...active, ...recovered];
-  const [dockerLabels, httpLabels] = await Promise.all([
+  const [dockerLabels, httpLabels, mediaLabels] = await Promise.all([
     dockerIncidentLabels(incidents.filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId)),
     httpIncidentLabels(incidents.filter(row => row.sourceId === HTTP_SOURCE).map(row => row.openingEventId)),
+    mediaIncidentLabels(incidents.filter(row => row.sourceId === MEDIA_QUEUE_SOURCE).map(row => row.openingEventId)),
   ]);
   const restarts = recovered.filter(row => row.kind === "docker.restart");
   const sections = [
@@ -57,13 +59,16 @@ export default async function IncidentJournalPage() {
                   <Link href={`/monitoring/incidents/${incident.id}`} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                     <div className="min-w-0">
                       <div className="break-words text-sm font-medium">
-                        {incidentTitle(incident.kind, d)} · {dockerLabels.get(incident.openingEventId) ?? httpLabels.get(incident.openingEventId) ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
+                        {incidentTitle(incident.kind, d)} · {dockerLabels.get(incident.openingEventId) ?? httpLabels.get(incident.openingEventId) ?? mediaLabels.get(incident.openingEventId) ?? labels.get(`${incident.sourceId}/${incident.resourceId}`) ?? incident.resourceId}
                       </div>
                       <time dateTime={incident.lastObservedAt.toISOString()} className="text-sm text-muted">{time.format(incident.lastObservedAt)}</time>
                     </div>
                     {incident.status === "recurring" && <Badge tone="warn">{d.recurring} · {incident.occurrences}</Badge>}
                     {incident.status === "active" && (
-                      <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>{incident.severity === "warn" ? d.warning : d.critical}</Badge>
+                      <Badge tone={incident.severity === "warn" ? "warn" : "danger"}>
+                        {incident.kind === "media.queue" && now.getTime() - incident.lastObservedAt.getTime() >= MEDIA_QUEUE_STALE_MS ? d.mediaQueueUnconfirmed
+                          : incident.severity === "warn" ? d.warning : d.critical}
+                      </Badge>
                     )}
                     {incident.status === "recovered" && incident.kind !== "docker.restart" && <Badge tone="ok">{incident.kind === "disk.smart" ? d.smartSettled : d.restored}</Badge>}
                     {incident.mutedUntil && incident.mutedUntil > now && <Badge>{d.mutedUntil} · {time.format(incident.mutedUntil)}</Badge>}

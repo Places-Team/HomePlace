@@ -2,6 +2,7 @@ import { THIN_POOL_SAMPLE, thinPoolKinds } from "./thinPoolPolicy";
 import { DOCKER_LOOP_KIND, DOCKER_LOOP_OBSERVATION } from "./dockerJournal";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import type { IncidentCategory, IncidentReviewStatus } from "./filters";
 import { prisma } from "../db";
 import { isKernelPointIncident, isPointIncident, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
@@ -176,16 +177,40 @@ export async function ingestObservations(sourceId: string, input: SourceBatch, n
   });
 }
 
-export type IncidentQuery = { sourceId?: string; resourceId?: string; limit?: number; state?: "active" | "recovered" };
+export type IncidentQuery = {
+  sourceId?: string;
+  resourceId?: string;
+  limit?: number;
+  state?: "active" | "recovered";
+  category?: IncidentCategory;
+  review?: IncidentReviewStatus;
+};
+
+const categoryConditions: Record<IncidentCategory, Prisma.InfrastructureIncidentWhereInput> = {
+  storage: { OR: ["disk.", "filesystem.", "storage."].map(prefix => ({ kind: { startsWith: prefix } })) },
+  hosts: {
+    OR: ["host.", "availability.", "source."].map(prefix => ({ kind: { startsWith: prefix } })),
+    NOT: { kind: "availability.docker-api" },
+  },
+  docker: { OR: [{ kind: { startsWith: "docker." } }, { kind: "availability.docker-api" }] },
+  network: { kind: { startsWith: "network." } },
+  backups: { kind: { startsWith: "backup." } },
+  media: { kind: { startsWith: "media." } },
+};
 
 function summarize<T extends { kind: string; recoveredAt: Date | null; occurrences: number }>(incident: T) {
   const status = isPointIncident(incident.kind) ? "observed" : incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
   return { ...incident, status };
 }
 
-export async function listIncidents({ sourceId, resourceId, limit = 100, state }: IncidentQuery = {}) {
+export async function listIncidents({ sourceId, resourceId, limit = 100, state, category, review }: IncidentQuery = {}) {
   const rows = await prisma.infrastructureIncident.findMany({
-    where: { sourceId, resourceId, recoveredAt: state === "active" ? null : state === "recovered" ? { not: null } : undefined },
+    where: {
+      sourceId, resourceId,
+      recoveredAt: state === "active" ? null : state === "recovered" ? { not: null } : undefined,
+      seenAt: review === "unseen" ? null : review === "seen" ? { not: null } : undefined,
+      ...(category ? categoryConditions[category] : {}),
+    },
     orderBy: [{ lastObservedAt: "desc" }, { id: "asc" }], take: Math.min(200, Math.max(1, limit)),
   });
   return rows.map(summarize);

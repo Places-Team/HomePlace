@@ -20,6 +20,7 @@ import { mediaIncidentLabels, MEDIA_QUEUE_SOURCE, MEDIA_QUEUE_STALE_MS } from "@
 import { listSmartReadings } from "@/lib/incidents/smartHistory";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
+import { incidentCategories, incidentReviewStatuses, type incidentFilters } from "@/lib/incidents/filters";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "./copy";
 import { BackupEvidence, BackupState } from "./BackupEvidence";
 import { verdictText } from "./SmartReading";
@@ -35,12 +36,12 @@ function ReadingGroup({ id, title, children }: { id: string; title: string; chil
   );
 }
 
-export async function IncidentJournal({ locale }: { locale: string }) {
+export async function IncidentJournal({ locale, filters }: { locale: string; filters: ReturnType<typeof incidentFilters> }) {
   const d = incidentCopy(locale);
   const time = incidentTimeFormat(locale);
   const now = new Date();
   const [active, recovered, coverage, filesystems, availability, backups, smart, pbs, pools] = await Promise.all([
-    listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
+    listIncidents({ ...filters, state: "active" }), listIncidents({ ...filters, state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
     listAvailability(now), listBackupReadings(now), listSmartReadings(now), pbsConfig().catch(() => null), listThinPools(now),
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
@@ -65,6 +66,8 @@ export async function IncidentJournal({ locale }: { locale: string }) {
     ...(staleSourceCount || !coverage.length ? [{ id: "coverage", label: coverage.length ? d.sourceWarning : d.noSource, count: staleSourceCount }] : []),
   ];
   const orderedActive = [...active.filter(row => row.severity !== "warn"), ...active.filter(row => row.severity === "warn")];
+  const filtered = filters.category !== undefined || filters.review !== undefined;
+  const selectClass = "min-h-11 rounded-control border border-line bg-surface px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent";
   function renderIncidents(rows: typeof active, empty: string) {
     if (!rows.length) return <p className="px-4 py-3 text-sm text-muted">{empty}</p>;
 
@@ -120,10 +123,30 @@ export async function IncidentJournal({ locale }: { locale: string }) {
           <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{title}</a>
         ))}
       </nav>
+      <form key={`${filters.category ?? ""}:${filters.review ?? ""}`} action="/monitoring" method="get"
+        className="flex flex-wrap items-end gap-3 rounded-card border border-line bg-surface p-3">
+        <input type="hidden" name="view" value="incidents" />
+        <div className="grid gap-1 text-xs font-medium text-muted">
+          <label htmlFor="incident-category">{d.filterCategory}</label>
+          <select id="incident-category" name="category" defaultValue={filters.category ?? ""} className={selectClass}>
+            <option value="">{d.allCategories}</option>
+            {incidentCategories.map(category => <option key={category} value={category}>{d.categories[category]}</option>)}
+          </select>
+        </div>
+        <div className="grid gap-1 text-xs font-medium text-muted">
+          <label htmlFor="incident-review-status">{d.filterReview}</label>
+          <select id="incident-review-status" name="review" defaultValue={filters.review ?? ""} className={selectClass}>
+            <option value="">{d.allReviews}</option>
+            {incidentReviewStatuses.map(review => <option key={review} value={review}>{d.reviewStatuses[review]}</option>)}
+          </select>
+        </div>
+        <button type="submit" className="min-h-11 rounded-control bg-raised px-3 text-sm font-medium hover:underline">{d.applyFilters}</button>
+        {filtered && <Link href="/monitoring?view=incidents" className="inline-flex min-h-11 items-center px-2 text-sm text-accent hover:underline">{d.clearFilters}</Link>}
+      </form>
       <div id="active" className="scroll-mt-24">
         <Card as="section">
           <CardHeader title={d.active} />
-          {renderIncidents(orderedActive, d.noneActive)}
+          {renderIncidents(orderedActive, filtered ? d.noIncidentMatches : d.noneActive)}
         </Card>
       </div>
       <div id="risks" className="scroll-mt-24">
@@ -146,7 +169,7 @@ export async function IncidentJournal({ locale }: { locale: string }) {
       <div id="history" className="scroll-mt-24">
         <Card as="section">
           <CardHeader title={d.history} />
-          {renderIncidents(recovered.slice(0, 5), d.noneRecovered)}
+          {renderIncidents(recovered.slice(0, 5), filtered ? d.noIncidentMatches : d.noneRecovered)}
           {recovered.length > 5 && (
             <details className="border-t border-line">
               <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm text-accent">{d.moreHistory}</summary>

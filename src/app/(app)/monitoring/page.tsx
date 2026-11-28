@@ -3,6 +3,7 @@ import { pageUser } from "@/lib/pageUser";
 import { canEdit } from "@/lib/auth";
 import { notFound } from "next/navigation";
 import { IncidentJournal } from "./incidents/IncidentJournal";
+import { incidentFilters } from "@/lib/incidents/filters";
 import { incidentCopy } from "./incidents/copy";
 // Resolved through integrations.ts, not through config.ts: these can be set in
 // the interface as well as in .env, and reading only the environment here is
@@ -55,7 +56,7 @@ function resolveRange(key?: string) {
 export default async function MonitoringPage({
   searchParams,
 }: {
-  searchParams: Promise<{ host?: string; range?: string; view?: string }>;
+  searchParams: Promise<{ host?: string; range?: string; view?: string; category?: string; review?: string }>;
 }) {
   const user = await pageUser();
   const d = dict(user.locale);
@@ -71,7 +72,7 @@ export default async function MonitoringPage({
       </nav>}
     </header>
   );
-  if (journal) return <>{navigation}<IncidentJournal locale={user.locale} /></>;
+  if (journal) return <>{navigation}<IncidentJournal locale={user.locale} filters={incidentFilters(queryParams.category, queryParams.review)} /></>;
   const range = resolveRange(queryParams.range);
 
   const [promConfig, pveConfig] = await Promise.all([prometheusConfig(), proxmoxConfig()]);

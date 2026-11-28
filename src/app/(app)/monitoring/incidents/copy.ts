@@ -1,6 +1,10 @@
 import { isDiskErrorEvent } from "@/lib/incidents/observations";
 
 const en = {
+  filterCategory: "Category", filterReview: "Review status", allCategories: "All categories", allReviews: "All statuses",
+  applyFilters: "Apply filters", clearFilters: "Clear filters", noIncidentMatches: "No incidents match these filters",
+  reviewStatuses: { unseen: "Unseen", seen: "Seen" },
+  categories: { storage: "Disks and storage", hosts: "Hosts and collectors", docker: "Docker", network: "Network", backups: "Backups", media: "Media" },
   title: "Incident journal", active: "Active problems", recovered: "Recent recoveries", recurring: "Recurring",
   risks: "Needs attention", history: "Recent activity", moreHistory: "More events",
   readings: "Monitor readings", noneRisks: "No warnings in the available readings",
@@ -96,6 +100,10 @@ const en = {
 };
 
 const ru: typeof en = {
+  filterCategory: "Категория", filterReview: "Просмотр", allCategories: "Все категории", allReviews: "Все статусы",
+  applyFilters: "Применить", clearFilters: "Сбросить", noIncidentMatches: "Нет инцидентов по выбранным фильтрам",
+  reviewStatuses: { unseen: "Не просмотрено", seen: "Просмотрено" },
+  categories: { storage: "Диски и хранилища", hosts: "Хосты и сборщики", docker: "Docker", network: "Сеть", backups: "Бэкапы", media: "Медиатека" },
   title: "Журнал инцидентов", active: "Активные проблемы", recovered: "Недавние восстановления", recurring: "Повторяется",
   risks: "Требуют внимания", history: "Недавние события", moreHistory: "Ещё события",
   readings: "Показания мониторинга", noneRisks: "В полученных показаниях предупреждений нет",

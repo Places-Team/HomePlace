@@ -38,6 +38,31 @@ import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
 
+test("incident filters apply before the limit and distinguish reviewed entries", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const sourceId = "filter-test";
+  await prisma.monitorSource.create({ data: { id: sourceId } });
+  const create = (id: string, kind: string, time: number, seen: boolean, recovered = false) => {
+    const at = new Date(Date.UTC(2026, 10, 29, 15, time));
+    return { id, sourceId, resourceId: id, kind, startedAt: at, lastObservedAt: at, openingEventId: id,
+      occurrences: 1, severity: "warn", impact: "unknown", seenAt: seen ? at : null, recoveredAt: recovered ? at : null };
+  };
+  await prisma.infrastructureIncident.createMany({ data: [
+    create("filter-storage-unseen", "storage.thin-pool-data", 0, false),
+    create("filter-storage-seen", "filesystem.mount", 1, true),
+    create("filter-docker-unseen", "availability.docker-api", 2, false),
+    create("filter-docker-history", "docker.restart", 3, false, true),
+    create("filter-unrelated", "network.http", 4, false),
+  ] });
+  const result = async (options: Parameters<typeof listIncidents>[0]) =>
+    (await listIncidents({ ...options, sourceId, limit: 1 })).map(row => row.id);
+  assert.deepEqual(await result({ category: "storage", review: "unseen", state: "active" }), ["filter-storage-unseen"]);
+  assert.deepEqual(await result({ category: "storage", review: "seen", state: "active" }), ["filter-storage-seen"]);
+  assert.deepEqual(await result({ category: "docker", review: "unseen", state: "active" }), ["filter-docker-unseen"]);
+  assert.deepEqual(await result({ category: "docker", review: "unseen", state: "recovered" }), ["filter-docker-history"]);
+  assert.deepEqual(await result({ category: "hosts", review: "unseen", state: "active" }), []);
+});
+
 test("thin pool metadata remains open through missing data and recovers independently", async (t) => {
   t.after(() => prisma.$disconnect());
   const base = Date.parse("2026-11-29T17:00:00Z");

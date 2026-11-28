@@ -29,3 +29,14 @@ test("I/O pressure stays distinct while existing memory pressure keeps its ident
   assert.equal(assessHostPressure(io, end)?.state, "problem");
   assert.equal(assessHostPressure({ ...io, metric: { ...io.metric, homeplace_psi: "other" } }, end), null);
 });
+
+test("CPU waiting uses distinct thresholds for opening and recovery", () => {
+  const cpu = (value: number) => {
+    const reading = series(value);
+    return { ...reading, metric: { ...reading.metric, homeplace_psi: "cpu" } };
+  };
+  assert.equal(assessHostPressure(cpu(0.20), end)?.state, "problem");
+  assert.equal(assessHostPressure(cpu(0.19), end)?.state, "unknown");
+  assert.equal(assessHostPressure(cpu(0.05), end)?.state, "ok");
+  assert.equal(assessHostPressure(cpu(0.051), end)?.state, "unknown");
+});

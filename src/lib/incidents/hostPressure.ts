@@ -2,20 +2,19 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../db";
 import { queryRange } from "../prometheus";
-import { assessHostPressure, decodeHostPressure, PRESSURE_SERIES_LABEL, PRESSURE_WINDOW_MINUTES, pressureSignals, type HostPressure, type PressureType } from "./hostPressurePolicy";
+import { assessHostPressure, decodeHostPressure, PRESSURE_SERIES_LABEL, PRESSURE_WINDOW_MINUTES, pressureSignals, pressureTypes, type HostPressure, type PressureType } from "./hostPressurePolicy";
 import { updateSampleProblem } from "./sampleProblems";
 
 const signals = Object.values(pressureSignals);
 
-async function recordHostPressure(samples: readonly HostPressure[], now: Date) {
-  const confirmed = samples.filter(row => row.state !== "unknown");
-  if (!confirmed.length) return;
+async function recordHostPressure(type: PressureType, samples: readonly HostPressure[], now: Date) {
+  if (!samples.length) return;
+  const { sourceId, kind, sampleKind } = pressureSignals[type];
+  const scopeBase = { sourceId, kind };
   await prisma.$transaction(async tx => {
-    const sources = new Set(confirmed.map(row => pressureSignals[row.type].sourceId));
-    for (const id of sources) await tx.monitorSource.upsert({ where: { id }, create: { id }, update: {} });
-    for (const { type, resourceId, reading, observedAt, state } of confirmed) {
-      const { sourceId, kind, sampleKind } = pressureSignals[type];
-      const scope = { sourceId, resourceId, kind };
+    await tx.monitorSource.upsert({ where: { id: sourceId }, create: { id: sourceId }, update: {} });
+    for (const { resourceId, reading, observedAt, state } of samples) {
+      const scope = { ...scopeBase, resourceId };
       const latest = await tx.infrastructureIncident.findFirst({ where: scope, orderBy: { lastObservedAt: "desc" } });
       if ((latest && latest.lastObservedAt >= observedAt) || (state === "ok" && (!latest || latest.recoveredAt))) continue;
       const eventId = randomUUID();
@@ -28,7 +27,7 @@ async function recordHostPressure(samples: readonly HostPressure[], now: Date) {
 }
 
 function pressureQuery(type: PressureType, jobMatcher: string) {
-  const metric = `node_pressure_${type}_stalled_seconds_total{job=~${jobMatcher}}`;
+  const metric = `${pressureSignals[type].metric}{job=~${jobMatcher}}`;
   const up = `up{job=~${jobMatcher}}`;
   const fresh = [
     `rate(${metric}[2m])`, `(${up} == 1)`,
@@ -38,13 +37,13 @@ function pressureQuery(type: PressureType, jobMatcher: string) {
 }
 
 export async function collectHostPressure(jobMatcher: string, now = new Date()) {
-  const expression = (["memory", "io"] as const).map(type => pressureQuery(type, jobMatcher)).join(" or ");
+  const expression = pressureTypes.map(type => pressureQuery(type, jobMatcher)).join(" or ");
   const end = Math.floor(now.getTime() / 60_000) * 60_000;
   const data = await queryRange(expression, PRESSURE_WINDOW_MINUTES, PRESSURE_WINDOW_MINUTES, end);
   const samples = data.flatMap(row => assessHostPressure(row, end) ?? []);
-  const memory = samples.filter(row => row.type === "memory").slice(0, 200);
-  const io = samples.filter(row => row.type === "io").slice(0, 200);
-  await recordHostPressure([...memory, ...io], now);
+  for (const type of pressureTypes) {
+    await recordHostPressure(type, samples.filter(row => row.type === type && row.state !== "unknown").slice(0, 200), now);
+  }
 }
 
 export async function hostPressureLabels(eventIds: string[]) {

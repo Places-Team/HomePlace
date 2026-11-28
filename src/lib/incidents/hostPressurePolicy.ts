@@ -3,10 +3,21 @@ import { z } from "zod";
 import type { Series } from "../prometheus";
 
 export const pressureSignals = {
-  memory: { kind: "host.memory-pressure", sampleKind: "host.memory-pressure-sample", sourceId: "internal:memory-pressure" },
-  io: { kind: "host.io-pressure", sampleKind: "host.io-pressure-sample", sourceId: "internal:io-pressure" },
+  memory: {
+    kind: "host.memory-pressure", sampleKind: "host.memory-pressure-sample", sourceId: "internal:memory-pressure",
+    metric: "node_pressure_memory_stalled_seconds_total", warning: 0.05, recovery: 0.01,
+  },
+  io: {
+    kind: "host.io-pressure", sampleKind: "host.io-pressure-sample", sourceId: "internal:io-pressure",
+    metric: "node_pressure_io_stalled_seconds_total", warning: 0.05, recovery: 0.01,
+  },
+  cpu: {
+    kind: "host.cpu-pressure", sampleKind: "host.cpu-pressure-sample", sourceId: "internal:cpu-pressure",
+    metric: "node_pressure_cpu_waiting_seconds_total", warning: 0.20, recovery: 0.05,
+  },
 } as const;
 export type PressureType = keyof typeof pressureSignals;
+export const pressureTypes = Object.keys(pressureSignals) as PressureType[];
 export const PRESSURE_SERIES_LABEL = "homeplace_psi";
 export const PRESSURE_WINDOW_MINUTES = 10;
 export const PRESSURE_STALE_MS = 3 * 60_000;
@@ -20,8 +31,8 @@ const evidence = z.object({ label, minimum: rate, maximum: rate }).strict();
 export type HostPressure = NonNullable<ReturnType<typeof assessHostPressure>>;
 
 export function assessHostPressure(series: Series, end: number) {
-  const type = series.metric[PRESSURE_SERIES_LABEL];
-  if (type !== "memory" && type !== "io") return null;
+  const type = pressureTypes.find(type => type === series.metric[PRESSURE_SERIES_LABEL]);
+  if (!type) return null;
   const instance = label.safeParse(series.metric.instance);
   if (!instance.success || !series.metric.job || series.points.length !== PRESSURE_WINDOW_MINUTES + 1) return null;
   const start = end - PRESSURE_WINDOW_MINUTES * minute;
@@ -35,9 +46,10 @@ export function assessHostPressure(series: Series, end: number) {
   const key = JSON.stringify(Object.keys(series.metric)
     .filter(key => key !== "__name__" && key !== PRESSURE_SERIES_LABEL).sort().map(key => [key, series.metric[key]]));
   const resourceId = `${type}:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
+  const { warning, recovery } = pressureSignals[type];
   return {
     type, resourceId, observedAt: new Date(end), reading: { label: instance.data, minimum, maximum },
-    state: minimum >= 0.05 ? "problem" : maximum <= 0.01 ? "ok" : "unknown",
+    state: minimum >= warning ? "problem" : maximum <= recovery ? "ok" : "unknown",
   } as const;
 }
 

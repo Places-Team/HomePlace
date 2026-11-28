@@ -12,6 +12,8 @@ const en = {
   observed: "Recorded",
   ioPressure: "Sustained disk I/O pressure", ioPressureWindow: "Full I/O stalls over 10 min",
   ioPressureCheck: "Review storage latency and disk activity on this host.",
+  cpuPressure: "Sustained CPU contention", cpuPressureWindow: "CPU wait over 10 min",
+  cpuPressureCheck: "Check which processes or containers compete for CPU and review their CPU limits.",
   memoryPressure: "Sustained memory pressure", pressureUnconfirmed: "Current pressure unconfirmed",
   pressureWindow: "Full memory stalls over 10 min", pressureCheck: "Review memory usage and swap activity on this host.",
   coverage: "Source coverage", noSource: "No kernel journal source configured",
@@ -84,6 +86,8 @@ const ru: typeof en = {
   observed: "Зафиксировано",
   ioPressure: "Устойчивые задержки дискового ввода-вывода", ioPressureWindow: "Полный простой из-за ввода-вывода за 10 мин",
   ioPressureCheck: "Проверьте задержку накопителей и нагрузку на диски этого хоста.",
+  cpuPressure: "Устойчивое ожидание процессора", cpuPressureWindow: "Ожидание процессора за 10 мин",
+  cpuPressureCheck: "Проверьте, какие процессы и контейнеры конкурируют за CPU, и проверьте их лимиты.",
   memoryPressure: "Устойчивое давление на память", pressureUnconfirmed: "Текущее давление не подтверждено",
   pressureWindow: "Полный простой из-за памяти за 10 мин", pressureCheck: "Проверьте расход памяти и активность swap на хосте.",
   coverage: "Источники данных", noSource: "Источник журнала ядра не настроен",
@@ -153,6 +157,7 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (kind === "host.cpu-pressure") return copy.cpuPressure;
   if (kind === "host.io-pressure") return copy.ioPressure;
   if (kind === "host.memory-pressure") return copy.memoryPressure;
   if (kind === "host.oom") return copy.oom;

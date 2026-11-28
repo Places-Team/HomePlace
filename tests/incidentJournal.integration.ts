@@ -34,7 +34,7 @@ import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
 
-test("Prometheus memory and I/O pressure recover independently on sustained low readings", async (t) => {
+test("Prometheus host pressure signals recover independently on sustained low readings", async (t) => {
   t.after(() => prisma.$disconnect());
   let mode = "high";
   let queryShape: { range: number; step: number; expression: string } | undefined;
@@ -48,7 +48,9 @@ test("Prometheus memory and I/O pressure recover independently on sustained low 
     const result = [
       { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "memory" }, values },
       { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "io" },
-        values: values.map(([time]) => [time, mode === "both-low" ? "0.003" : "0.07"]) },
+        values: values.map(([time]) => [time, mode === "io-low" || mode === "all-low" ? "0.003" : "0.07"]) },
+      { metric: { job: "node", instance: "fixture-psi:9100", homeplace_psi: "cpu" },
+        values: values.map(([time]) => [time, mode === "all-low" ? "0.03" : "0.24"]) },
     ];
     response.end(JSON.stringify({ status: "success", data: { resultType: "matrix", result } }));
   });
@@ -65,9 +67,11 @@ test("Prometheus memory and I/O pressure recover independently on sustained low 
   assert.equal(queryShape?.step, 60);
   assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_memory_stalled_seconds_total/);
   assert.match(queryShape?.expression ?? "", /timestamp\(node_pressure_io_stalled_seconds_total/);
+  assert.match(queryShape?.expression ?? "", /rate\(node_pressure_cpu_waiting_seconds_total/);
   const [incident] = await listIncidents({ sourceId: pressureSignals.memory.sourceId, state: "active" });
   const [io] = await listIncidents({ sourceId: pressureSignals.io.sourceId, state: "active" });
-  assert.ok(incident && io);
+  const [cpu] = await listIncidents({ sourceId: pressureSignals.cpu.sourceId, state: "active" });
+  assert.ok(incident && io && cpu);
   await collect(0);
   await collect(1);
   mode = "gap";
@@ -86,10 +90,17 @@ test("Prometheus memory and I/O pressure recover independently on sustained low 
   assert.equal(ioDetail?.lastObservedAt.getTime(), at(6).getTime());
   assert.deepEqual(ioDetail?.timeline.map(row => row.kind), ["host.io-pressure-sample"]);
   assert.equal(await prisma.incidentTransition.count({ where: { incidentId: io.id, kind: "opened" } }), 1);
-  mode = "both-low";
+  mode = "io-low";
   await collect(7);
   assert.equal((await readIncident(io.id))?.recoveredAt?.getTime(), at(7).getTime());
   assert.equal((await readIncident(incident.id))?.recoveredAt?.getTime(), at(6).getTime());
+  assert.equal((await readIncident(cpu.id))?.recoveredAt, null);
+  mode = "all-low";
+  await collect(8);
+  const cpuDetail = await readIncident(cpu.id);
+  assert.equal(cpuDetail?.recoveredAt?.getTime(), at(8).getTime());
+  assert.deepEqual(cpuDetail?.timeline.map(row => row.kind), ["host.cpu-pressure-sample", "host.cpu-pressure-sample"]);
+  assert.equal(await prisma.incidentTransition.count({ where: { incidentId: cpu.id, kind: "opened" } }), 1);
 });
 
 test("OOM observations survive replay as historical events without implying recovery", async (t) => {

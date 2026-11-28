@@ -1,0 +1,158 @@
+import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
+import { prisma } from "../db";
+import { observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
+
+const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
+const ALERT_WINDOW_MS = 5 * 60_000;
+
+export class CheckpointConflict extends Error {}
+export class UnknownMonitorSource extends Error {}
+
+function facts(event: Observation): string {
+  return JSON.stringify(event.kind === "disk.smart" ? { verdict: event.verdict } : {});
+}
+
+async function projectResource(
+  tx: Prisma.TransactionClient,
+  sourceId: string,
+  resourceId: string,
+  alertableIds: ReadonlySet<string>,
+) {
+  const rows = await tx.monitorObservation.findMany({ where: { sourceId, resourceId, kind: { in: LINK_KINDS } } });
+  const projected = projectDiskLinkIncidents(rows.map(row => observationSchema.parse({
+    eventId: row.eventId, resourceId, observedAt: row.observedAt.toISOString(), kind: row.kind,
+  })));
+  const scope = { sourceId, resourceId, kind: "disk.link" };
+  const existing = await tx.infrastructureIncident.findMany({ where: scope, orderBy: { startedAt: "asc" } });
+  const kept = new Set<string>();
+  for (const state of projected) {
+    const startedAt = new Date(state.startedAt);
+    const lastObservedAt = new Date(state.lastObservedAt);
+    const previous = existing.find(row => !kept.has(row.id) && row.openingEventId === state.openingEventId) ??
+      existing.find(row => !kept.has(row.id) && row.startedAt >= startedAt && row.startedAt <= lastObservedAt &&
+        !projected.some(other => other.openingEventId === row.openingEventId));
+    if (previous && previous.openingEventId === state.openingEventId && previous.occurrences === state.occurrences &&
+        previous.recoveryEventId === state.recoveryEventId && previous.lastObservedAt.getTime() === lastObservedAt.getTime()) {
+      kept.add(previous.id);
+      continue;
+    }
+    const values = {
+      ...scope, openingEventId: state.openingEventId, startedAt, lastObservedAt,
+      recoveredAt: state.recoveredAt ? new Date(state.recoveredAt) : null,
+      recoveryEventId: state.recoveryEventId, occurrences: state.occurrences, impact: state.impact, severity: "error",
+    };
+    const incident = previous
+      ? await tx.infrastructureIncident.update({ where: { id: previous.id }, data: values })
+      : await tx.infrastructureIncident.create({ data: values });
+    kept.add(incident.id);
+
+    const transitions = [
+      { kind: "opened", eventId: state.openingEventId, observedAt: startedAt, notify: !state.recoveredAt },
+      ...(values.recoveredAt && state.recoveryEventId ? [{
+        kind: "recovered", eventId: state.recoveryEventId, observedAt: values.recoveredAt,
+        notify: previous ? !previous.recoveredAt : alertableIds.has(state.openingEventId),
+      }] : []),
+    ];
+    await tx.incidentTransition.updateMany({
+      where: {
+        incidentId: incident.id, deliveryState: "pending",
+        OR: [
+          { eventId: { notIn: transitions.map(row => row.eventId) } },
+          ...(values.recoveredAt ? [{ kind: "opened" }] : []),
+        ],
+      },
+      data: { deliveryState: "suppressed" },
+    });
+    for (const transition of transitions) {
+      const { kind, eventId, observedAt, notify } = transition;
+      const identity = { incidentId: incident.id, eventId, kind };
+      await tx.incidentTransition.upsert({
+        where: { incidentId_eventId_kind: identity }, update: {},
+        create: { ...identity, observedAt, deliveryState: notify && alertableIds.has(eventId) ? "pending" : "suppressed" },
+      });
+    }
+  }
+  const superseded = existing.filter(row => !kept.has(row.id)).map(row => row.id);
+  if (superseded.length) await tx.infrastructureIncident.deleteMany({ where: { id: { in: superseded } } });
+}
+
+export async function ingestObservations(sourceId: string, input: SourceBatch, now: Date) {
+  const batch = sourceBatchSchema.parse(input);
+  const batchHash = createHash("sha256").update(JSON.stringify(batch)).digest("hex");
+  return prisma.$transaction(async tx => {
+    const source = await tx.monitorSource.findUnique({ where: { id: sourceId } });
+    if (!source) throw new UnknownMonitorSource("Unknown monitoring source");
+    if (source.checkpoint === batch.checkpoint && source.lastBatchHash === batchHash) {
+      return { inserted: 0, checkpoint: batch.checkpoint };
+    }
+    if (source.checkpoint !== batch.previousCheckpoint || source.checkpoint === batch.checkpoint) {
+      throw new CheckpointConflict("Monitoring checkpoint conflict");
+    }
+    const changed = await tx.monitorSource.updateMany({
+      where: { id: sourceId, checkpoint: batch.previousCheckpoint },
+      data: { checkpoint: batch.checkpoint, lastBatchHash: batchHash, lastSuccessAt: source.lastSuccessAt && source.lastSuccessAt > now ? source.lastSuccessAt : now },
+    });
+    if (changed.count !== 1) throw new CheckpointConflict("Monitoring checkpoint changed");
+
+    if (batch.gap) {
+      await tx.monitorObservation.create({ data: {
+        sourceId, eventId: `gap:${batchHash}`, resourceId: sourceId, kind: "source.gap",
+        observedAt: now, ingestedAt: now,
+        facts: JSON.stringify({ reason: batch.gap, from: source.lastSuccessAt?.toISOString() ?? null, detectedAt: now.toISOString() }),
+      } });
+    }
+
+    const resources = new Set<string>();
+    const alertableIds = new Set<string>();
+    let inserted = 0;
+    for (const event of batch.observations) {
+      const { eventId, resourceId, kind } = event;
+      const observedAt = new Date(event.observedAt);
+      const observedFacts = facts(event);
+      const previous = await tx.monitorObservation.findUnique({ where: { sourceId_eventId: { sourceId, eventId } } });
+      if (previous) {
+        if (previous.kind !== kind || previous.resourceId !== resourceId ||
+            previous.observedAt.getTime() !== observedAt.getTime() || previous.facts !== observedFacts) {
+          throw new CheckpointConflict("Observation identity conflict");
+        }
+        continue;
+      }
+      await tx.monitorObservation.create({ data: { sourceId, eventId, resourceId, kind, observedAt, ingestedAt: now, facts: observedFacts } });
+      inserted++;
+      if (LINK_KINDS.includes(kind)) resources.add(resourceId);
+      const age = now.getTime() - observedAt.getTime();
+      if (!batch.replay && age >= 0 && age <= ALERT_WINDOW_MS) alertableIds.add(eventId);
+    }
+    for (const resourceId of resources) await projectResource(tx, sourceId, resourceId, alertableIds);
+    return { inserted, checkpoint: batch.checkpoint };
+  });
+}
+
+export type IncidentQuery = { sourceId?: string; resourceId?: string; limit?: number };
+
+function summarize<T extends { recoveredAt: Date | null; occurrences: number }>(incident: T) {
+  const status = incident.recoveredAt ? "recovered" : incident.occurrences > 1 ? "recurring" : "active";
+  return { ...incident, status };
+}
+
+export async function listIncidents({ sourceId, resourceId, limit = 100 }: IncidentQuery = {}) {
+  const rows = await prisma.infrastructureIncident.findMany({
+    where: { sourceId, resourceId }, orderBy: [{ lastObservedAt: "desc" }, { id: "asc" }], take: Math.min(200, Math.max(1, limit)),
+  });
+  return rows.map(summarize);
+}
+
+export async function readIncident(id: string) {
+  const row = await prisma.infrastructureIncident.findUnique({ where: { id } });
+  if (!row) return null;
+  const timeline = await prisma.monitorObservation.findMany({
+    where: { sourceId: row.sourceId, resourceId: row.resourceId, kind: { in: LINK_KINDS }, observedAt: { gte: row.startedAt, lte: row.lastObservedAt } },
+    orderBy: [{ observedAt: "asc" }, { kind: "asc" }, { eventId: "asc" }],
+  });
+  const currentSmart = await prisma.monitorObservation.findFirst({
+    where: { sourceId: row.sourceId, resourceId: row.resourceId, kind: "disk.smart" },
+    orderBy: [{ observedAt: "desc" }, { eventId: "desc" }],
+  });
+  return { ...summarize(row), timeline, currentSmart };
+}

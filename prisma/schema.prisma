@@ -694,3 +694,61 @@ model LinkBatchFile {
   downloadedBytes BigInt @default(0)
   @@unique([batchId, ordinal])
 }
+
+model MonitorSource {
+  id             String    @id
+  checkpoint     String?
+  lastBatchHash  String?
+  lastSuccessAt  DateTime?
+  observations   MonitorObservation[]
+  incidents      InfrastructureIncident[]
+}
+
+model MonitorObservation {
+  sourceId    String
+  source      MonitorSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  eventId     String
+  resourceId  String
+  kind        String
+  observedAt  DateTime
+  ingestedAt  DateTime
+  facts       String
+
+  @@id([sourceId, eventId])
+  @@index([sourceId, resourceId, kind, observedAt])
+}
+
+model InfrastructureIncident {
+  id              String    @id @default(cuid())
+  sourceId        String
+  source          MonitorSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  resourceId      String
+  kind            String
+  openingEventId  String
+  startedAt       DateTime
+  lastObservedAt  DateTime
+  recoveredAt     DateTime?
+  recoveryEventId String?
+  occurrences     Int
+  severity        String
+  impact          String
+  seenAt          DateTime?
+  mutedUntil      DateTime?
+  transitions     IncidentTransition[]
+
+  @@unique([sourceId, openingEventId])
+  @@index([sourceId, resourceId, kind])
+  @@index([lastObservedAt])
+}
+
+model IncidentTransition {
+  incidentId    String
+  incident      InfrastructureIncident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  eventId       String
+  kind          String
+  observedAt    DateTime
+  deliveryState String
+
+  @@id([incidentId, eventId, kind])
+  @@index([deliveryState, observedAt])
+}

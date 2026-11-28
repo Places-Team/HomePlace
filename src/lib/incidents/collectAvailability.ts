@@ -1,4 +1,5 @@
 import "server-only";
+import { collectThinPools } from "./thinPools";
 import { settings } from "../config";
 import { prometheusAvailability } from "../prometheus";
 import { proxmoxAvailability } from "../proxmox";
@@ -14,6 +15,7 @@ const PVE_SOURCE = "internal:proxmox";
 const PROM_SOURCE = "internal:prometheus";
 let timer: ReturnType<typeof setInterval> | undefined;
 let running = false;
+let lastThinPoolCheck = 0;
 
 type IntegrationStatus = Extract<AvailabilityReading, { target: "integration" }>["status"];
 
@@ -38,6 +40,12 @@ async function collectProxmox() {
     integration("api:guests", "Proxmox - guests", result.guests.status),
     ...nodes, ...guests,
   ], new Date());
+  const now = new Date();
+  if (now.getTime() - lastThinPoolCheck >= 5 * 60_000) {
+    lastThinPoolCheck = now.getTime();
+    await collectThinPools(nodes.filter(row => row.reading.status === "online").map(row => row.reading.label), now)
+      .catch(() => console.error("Proxmox thin pool collection failed"));
+  }
 }
 
 async function collectPrometheus() {

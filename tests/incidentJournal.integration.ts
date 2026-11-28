@@ -30,11 +30,38 @@ import { decodeMediaQueueEvidence } from "../src/lib/incidents/mediaQueuePolicy"
 import type { SourceBatch } from "../src/lib/incidents/observations";
 import { checkSourceHeartbeats } from "../src/lib/incidents/sourceHeartbeat";
 import { collectHostBoots, HOST_BOOT_SOURCE } from "../src/lib/incidents/hostBoots";
+import { listThinPools, recordThinPools, THIN_POOL_SOURCE } from "../src/lib/incidents/thinPools";
+import { parseThinPools, thinPoolKinds } from "../src/lib/incidents/thinPoolPolicy";
 import { collectHostPressure } from "../src/lib/incidents/hostPressure";
 import { pressureSignals } from "../src/lib/incidents/hostPressurePolicy";
 import { savePrometheus } from "../src/lib/integrations";
 
 const sourceId = "test-pve";
+
+test("thin pool metadata remains open through missing data and recovers independently", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const base = Date.parse("2026-11-29T17:00:00Z");
+  const at = (minute: number) => new Date(base + minute * 60_000);
+  const reading = (used: number, metadataUsed?: number) => parseThinPools("fixture-pve", [{
+    vg: "pve", lv: "data", lv_size: 100, used, metadata_size: 100, metadata_used: metadataUsed,
+  }]);
+  await recordThinPools(reading(50, 82), at(0));
+  const [metadata] = await listIncidents({ sourceId: THIN_POOL_SOURCE, state: "active" });
+  assert.equal(metadata.kind, thinPoolKinds.metadata);
+  await recordThinPools(reading(96), at(5));
+  assert.equal((await readIncident(metadata.id))?.recoveredAt, null);
+  assert.equal((await listThinPools(at(5)))[0].metadata, null);
+  await recordThinPools(reading(50, 60), at(4));
+  assert.equal((await listThinPools(at(5)))[0].data?.used, 96);
+  await recordThinPools(reading(96, 60), at(10));
+  const detail = await readIncident(metadata.id);
+  assert.equal(detail?.recoveredAt?.getTime(), at(10).getTime());
+  assert.deepEqual(detail?.timeline.map(event => JSON.parse(event.facts).metadata.used), [82, 60]);
+  const [active] = await listIncidents({ sourceId: THIN_POOL_SOURCE, state: "active" });
+  assert.equal(active.kind, thinPoolKinds.data);
+  assert.equal(active.severity, "error");
+  assert.equal((await listThinPools(at(22)))[0].stale, true);
+});
 
 test("host boot evidence ignores the baseline and stale samples and records a new boot once", async (t) => {
   t.after(() => prisma.$disconnect());

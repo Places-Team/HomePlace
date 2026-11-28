@@ -1,4 +1,5 @@
 import "server-only";
+import { parseThinPools } from "./incidents/thinPoolPolicy";
 import { Agent, fetch as undiciFetch } from "undici";
 import { proxmoxConfig } from "./integrations";
 import { readSmartCounters, smartVerdict, stableDiskId } from "./incidents/smartPolicy";
@@ -108,6 +109,18 @@ export async function proxmoxAvailability() {
     return result;
   };
   return { nodes: inventory(clusterNodes), guests: inventory(clusterGuests) };
+}
+
+export async function proxmoxThinPools(nodeNames: readonly string[]) {
+  const cfg = await proxmoxConfig();
+  if (!cfg) return [];
+  const pools = await Promise.all(nodeNames.slice(0, 16).map(async node => {
+    const result = await pveRequest<Record<string, unknown>[]>(cfg, `/nodes/${encodeURIComponent(node)}/disks/lvmthin`);
+    return result.status === "online" && Array.isArray(result.data)
+      ? parseThinPools(node, result.data.filter(row => row && typeof row === "object" && !Array.isArray(row)).slice(0, 32))
+      : [];
+  }));
+  return pools.flat();
 }
 
 export async function nodes(): Promise<PveNode[]> {

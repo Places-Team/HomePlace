@@ -1,3 +1,4 @@
+import { THIN_POOL_SAMPLE, thinPoolKinds } from "./thinPoolPolicy";
 import { DOCKER_LOOP_KIND, DOCKER_LOOP_OBSERVATION } from "./dockerJournal";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
@@ -210,7 +211,9 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
   if (!row) return null;
   const where = { sourceId: row.sourceId, resourceId: row.resourceId };
   const pressure = pressureSignalForKind(row.kind);
-  const timelineKind = row.kind.startsWith("filesystem.") ? "filesystem.sample"
+  const timelineKind = row.kind === thinPoolKinds.data ? `${THIN_POOL_SAMPLE}:data`
+    : row.kind === thinPoolKinds.metadata ? `${THIN_POOL_SAMPLE}:metadata`
+    : row.kind.startsWith("filesystem.") ? "filesystem.sample"
     : row.kind.startsWith("availability.") ? "availability.sample"
     : row.kind.startsWith("backup.") ? "backup.sample"
     : row.kind === "disk.smart" ? "disk.smart-reading"

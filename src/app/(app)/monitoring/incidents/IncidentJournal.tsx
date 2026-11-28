@@ -1,3 +1,4 @@
+import { listThinPools, THIN_POOL_SOURCE } from "@/lib/incidents/thinPools";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { hostPressureLabels } from "@/lib/incidents/hostPressure";
@@ -38,11 +39,12 @@ export async function IncidentJournal({ locale }: { locale: string }) {
   const d = incidentCopy(locale);
   const time = incidentTimeFormat(locale);
   const now = new Date();
-  const [active, recovered, coverage, filesystems, availability, backups, smart, pbs] = await Promise.all([
+  const [active, recovered, coverage, filesystems, availability, backups, smart, pbs, pools] = await Promise.all([
     listIncidents({ state: "active" }), listIncidents({ state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
-    listAvailability(now), listBackupReadings(now), listSmartReadings(now), pbsConfig().catch(() => null),
+    listAvailability(now), listBackupReadings(now), listSmartReadings(now), pbsConfig().catch(() => null), listThinPools(now),
   ]);
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
+  for (const pool of pools) labels.set(`${THIN_POOL_SOURCE}/${pool.resourceId}`, pool.label);
   const incidents = [...active, ...recovered];
   const [dockerLabels, httpLabels, mediaLabels, pressureLabels, bootLabels] = await Promise.all([
     dockerIncidentLabels(incidents.filter(row => row.sourceId === DOCKER_SOURCE).map(row => row.openingEventId)),
@@ -255,6 +257,28 @@ export async function IncidentJournal({ locale }: { locale: string }) {
             </ul>
           </ReadingGroup>
         )}
+        <ReadingGroup id="thin-pools" title={d.thinPools}>
+          {pools.length ? <ul className="divide-y divide-line">
+            {pools.map(pool => (
+              <li key={pool.resourceId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <div className="min-w-0 break-words">
+                  <p className="font-medium">{pool.label}</p>
+                  <time className="text-muted" dateTime={pool.observedAt.toISOString()}>{time.format(pool.observedAt)}</time>
+                </div>
+                <dl className="flex flex-wrap gap-x-5 gap-y-2">
+                  {([["data", d.poolData], ["metadata", d.poolMetadata]] as const).map(([dimension, title]) => {
+                    const value = pool[dimension];
+                    return <div key={dimension}>
+                      <dt className="text-muted">{title}</dt>
+                      <dd>{value ? `${percent(value.used / value.total * 100, 1)} · ${bytes(value.used)} / ${bytes(value.total)}` : d.missing}</dd>
+                    </div>;
+                  })}
+                </dl>
+                {pool.stale && <Badge tone="warn">{d.stale}</Badge>}
+              </li>
+            ))}
+          </ul> : <p className="px-4 py-3 text-sm text-muted">{d.noThinPools}</p>}
+        </ReadingGroup>
         <ReadingGroup id="coverage" title={d.coverage}>
           {coverage.length ? (
             <ul className="divide-y divide-line">

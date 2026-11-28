@@ -80,6 +80,10 @@ With monitoring enabled, HomePlace samples its configured Proxmox and Prometheus
 
 Prometheus samples `up` and its original scrape timestamp for the node exporter jobs in `HOMEPLACE_NODE_EXPORTER_JOBS`. The default job names are `node,node-exporter,node_exporter`. Use the actual job names from your Prometheus scrape configuration. A failed scrape is evidence about the exporter path. The node itself may still be running. Consecutive observations confirm source failures, while stale or missing observations cannot close an active incident. HomePlace needs an independent observer to alert while its own host is down.
 
+## Proxmox thin pools
+
+Every five minutes HomePlace reads LVM thin pool usage from online Proxmox nodes. The endpoint requires `Sys.Audit` access. The journal shows used and total bytes for data and metadata separately from filesystems inside guests. Data usage at 85% and metadata usage at 80% open separate warnings. Either reaches critical severity at 95%. A missing or invalid reading cannot close an incident, and readings older than twelve minutes are marked stale.
+
 ## PBS coverage
 
 Use a dedicated read-only PBS API token scoped to the monitored datastore or namespace. Keep the credential that creates and prunes snapshots with the backup job. The journal shows whether the connection or coverage rules are missing and whether any configured job is still waiting for its first reading.

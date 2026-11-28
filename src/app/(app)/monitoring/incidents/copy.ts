@@ -14,6 +14,9 @@ const en = {
   oomCheck: "Review memory pressure and swap activity on this host around the event.",
   cgroupOomCheck: "Review the affected container or service and its memory limit.",
   observed: "Recorded",
+  thinPools: "Proxmox thin pools", noThinPools: "No thin pool readings", poolData: "Pool data", poolMetadata: "Pool metadata",
+  poolDataFull: "Thin pool data space is low", poolMetadataFull: "Thin pool metadata space is low",
+  poolCheck: "Check the thin pool in Proxmox, including its data and metadata capacity.",
   hostBoot: "Linux host rebooted",
   hostBootCheck: "Check the host journal for the reboot reason and confirm that expected services started.",
   diskErrorCheck: "Check the affected device, kernel messages, SMART readings, and the latest backup.",
@@ -105,6 +108,9 @@ const ru: typeof en = {
   oomCheck: "Проверьте нагрузку на память и активность swap на хосте в момент события.",
   cgroupOomCheck: "Проверьте затронутый контейнер или сервис и его лимит памяти.",
   observed: "Зафиксировано",
+  thinPools: "Тонкие пулы Proxmox", noThinPools: "Нет показаний тонких пулов", poolData: "Данные пула", poolMetadata: "Метаданные пула",
+  poolDataFull: "В тонком пуле мало места для данных", poolMetadataFull: "В тонком пуле мало места для метаданных",
+  poolCheck: "Проверьте ёмкость данных и метаданных тонкого пула в Proxmox.",
   hostBoot: "Хост Linux перезагрузился",
   hostBootCheck: "Проверьте причину перезагрузки в журнале хоста и убедитесь, что нужные сервисы запустились.",
   diskErrorCheck: "Проверьте накопитель, сообщения ядра, показания SMART и последнюю резервную копию.",
@@ -193,6 +199,8 @@ export function incidentTimeFormat(locale: string) {
 }
 
 export function incidentTitle(kind: string, copy: ReturnType<typeof incidentCopy>) {
+  if (kind === "storage.thin-pool-data") return copy.poolDataFull;
+  if (kind === "storage.thin-pool-metadata") return copy.poolMetadataFull;
   if (kind === "host.boot") return copy.hostBoot;
   if (kind === "disk.write-latency") return copy.diskWriteLatency;
   if (kind === "host.swap-activity") return copy.swapActivity;

@@ -140,6 +140,7 @@ export const en = {
     serviceIssuesHint:
       "Warnings from Sonarr, Radarr and Prowlarr.",
     refreshIssues: "Refresh",
+    indexerPausedUntil: "Paused until",
     showAllIssues: "Show all {count} issues",
     hideIssues: "Collapse issues",
     servicesHealthy: "No media service issues",

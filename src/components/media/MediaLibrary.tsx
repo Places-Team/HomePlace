@@ -1894,13 +1894,29 @@ function ServiceIssuesPanel({
             />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{issue.server}</span>
+                <span className="font-medium">{issue.indexerPause?.name ?? issue.server}</span>
                 <Badge tone={issue.severity === "error" ? "danger" : "warn"}>
                   {{ sonarr: "Sonarr", radarr: "Radarr", prowlarr: "Prowlarr" }[issue.service]}
                 </Badge>
-                <span className="text-xs text-faint">{issue.source}</span>
+                {!issue.indexerPause && <span className="text-xs text-faint">{issue.source}</span>}
               </div>
-              <p className="mt-1 leading-5 text-muted">{issue.message}</p>
+              <p className="mt-1 leading-5 text-muted">
+                {issue.indexerPause ? (
+                  <>
+                    {d.media.indexerPausedUntil}{" "}
+                    <time dateTime={issue.indexerPause.until}>
+                      {new Date(issue.indexerPause.until).toLocaleString(d.lang, {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        timeZone: "UTC",
+                        timeZoneName: "short",
+                      })}
+                    </time>
+                  </>
+                ) : issue.message}
+              </p>
             </div>
           </div>
         ))}

@@ -7,6 +7,7 @@ export type MediaServiceIssue = {
   severity: "warning" | "error";
   source: string;
   message: string;
+  indexerPause?: { name: string; until: string };
 };
 
 type HealthTarget = Pick<MediaServiceIssue, "service" | "server"> & {
@@ -68,4 +69,55 @@ export async function readMediaServiceHealth(target: HealthTarget): Promise<Medi
       message,
     }];
   });
+}
+
+export async function readProwlarrIndexerPauses(
+  { url, apiKey }: Pick<HealthTarget, "url" | "apiKey">,
+  now = Date.now(),
+): Promise<MediaServiceIssue[]> {
+  const options = {
+    headers: { "X-Api-Key": apiKey },
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(3500),
+  } as const;
+  const readRows = async (endpoint: "indexerstatus" | "indexer") => {
+    try {
+      const response = await fetch(`${url}/api/v1/${endpoint}`, options);
+      if (!response.ok) return [];
+      const rows = await limitedJson<unknown>(response);
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const pauses = (await readRows("indexerstatus")).flatMap((row) => {
+    if (!Number.isSafeInteger(row?.indexerId) || row.indexerId < 1 || typeof row.disabledTill !== "string") {
+      return [];
+    }
+    const until = Date.parse(row.disabledTill);
+    return until > now ? [{ id: Number(row.indexerId), until }] : [];
+  });
+  if (!pauses.length) return [];
+
+  const names = new Map<number, string>();
+  for (const indexer of await readRows("indexer")) {
+    if (Number.isSafeInteger(indexer?.id) && typeof indexer.name === "string") {
+      const name = diagnosticText(indexer.name, apiKey).slice(0, 100);
+      if (name) names.set(indexer.id, name);
+    }
+  }
+  return pauses.map(({ id, until }) => ({
+    key: `prowlarr:indexer-pause:${id}`,
+    service: "prowlarr",
+    server: "Prowlarr",
+    severity: "warning",
+    source: "Indexer",
+    message: "",
+    indexerPause: {
+      name: names.get(id) ?? `#${id}`,
+      until: new Date(until).toISOString(),
+    },
+  }));
 }

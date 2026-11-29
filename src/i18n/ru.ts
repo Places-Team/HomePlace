@@ -137,6 +137,7 @@ export const ru: Dictionary = {
     serviceIssuesHint:
       "Предупреждения от Sonarr, Radarr и Prowlarr.",
     refreshIssues: "Обновить",
+    indexerPausedUntil: "Приостановлен до",
     showAllIssues: "Показать все проблемы: {count}",
     hideIssues: "Свернуть проблемы",
     servicesHealthy: "Нет проблем с медиасервисами",

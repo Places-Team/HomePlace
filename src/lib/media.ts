@@ -5,7 +5,7 @@ import { mediaYear, mediaYearPath } from "./mediaPagination";
 import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
-import { readMediaServiceHealth, type MediaServiceIssue } from "./mediaServiceHealth";
+import { readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
 import {
   jellyfinAuthHeaders,
   jellyfinConfig,
@@ -402,12 +402,12 @@ export async function mediaServiceIssues(): Promise<MediaServiceIssue[]> {
   };
   const readProwlarr = async () => {
     const config = await prowlarrConfig();
-    return config ? readMediaServiceHealth({
-      ...config,
-      service: "prowlarr",
-      id: "default",
-      server: "Prowlarr",
-    }) : [];
+    if (!config) return [];
+    const [health, pauses] = await Promise.all([
+      readMediaServiceHealth({ ...config, service: "prowlarr", id: "default", server: "Prowlarr" }),
+      readProwlarrIndexerPauses(config),
+    ]);
+    return [...health, ...pauses];
   };
   const groups = await Promise.all([...arrServices.map(readArr), readProwlarr()]);
   return groups.flat();

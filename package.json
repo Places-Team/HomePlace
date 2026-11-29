@@ -1,6 +1,6 @@
 {
   "name": "homeplace",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "private": true,
   "description": "HomePlace — a self-hosted dashboard and monitoring panel for your home server.",
   "scripts": {

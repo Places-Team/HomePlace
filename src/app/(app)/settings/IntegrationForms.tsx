@@ -39,7 +39,7 @@ import { SettingsFold } from "./SettingsFold";
 type Display = {
   prometheus: { url: string; username: string; hasPassword: boolean; source: string };
   proxmox: { url: string; tokenId: string; hasSecret: boolean; verifyTls: boolean; source: string };
-  google: { clientId: string; hasSecret: boolean; source: string; linkedEmail: string | null; redirectUri: string };
+  google: { clientId: string; hasSecret: boolean; source: string; linkedEmail: string | null; reconnectRequired: boolean; redirectUri: string };
   telegram: {
     enabled: boolean;
     chatId: string;
@@ -639,13 +639,20 @@ function GoogleCard({ d, value }: { d: Dictionary; value: Display["google"] }) {
   const [form, setForm] = useState({ clientId: value.clientId, clientSecret: "" });
   const [pending, startTransition] = useTransition();
 
+  const linked = value.linkedEmail !== null;
+  const status = value.reconnectRequired
+    ? { tone: "warn", label: d.settings.googleReconnectRequired } as const
+    : linked
+      ? { tone: "ok", label: d.settings.connected } as const
+      : { tone: value.source === "none" ? "neutral" : "accent", label: value.source } as const;
+
   return (
     <Card>
       <CardHeader
         icon={serviceLogo("google-calendar")}
         iconFallback="G"
         title="Google"
-        action={<Badge tone={value.linkedEmail ? "ok" : value.source === "none" ? "neutral" : "accent"}>{value.linkedEmail ? "linked" : value.source}</Badge>}
+        action={<Badge tone={status.tone}>{status.label}</Badge>}
       />
       <div className="flex flex-col gap-3 p-4">
         <p className="text-xs text-muted">{d.settings.googleHint}</p>
@@ -687,22 +694,19 @@ function GoogleCard({ d, value }: { d: Dictionary; value: Display["google"] }) {
         )}
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-          {value.linkedEmail ? (
-            <>
-              <span className="text-xs text-muted">{value.linkedEmail}</span>
-              <Button variant="danger" disabled={pending} onClick={() => startTransition(() => void unlinkGoogle())}>
-                {d.settings.googleUnlink}
-              </Button>
-            </>
-          ) : (
+          {value.linkedEmail && <span className="text-xs text-muted">{value.linkedEmail}</span>}
+          {value.clientId && (!linked || value.reconnectRequired) && (
             <a
               href="/api/auth/google/start"
-              className={`inline-flex items-center rounded-control border border-line bg-surface px-3.5 py-2 text-sm font-medium transition-colors hover:bg-raised ${
-                value.source === "none" && !value.clientId ? "pointer-events-none opacity-50" : ""
-              }`}
+              className="inline-flex items-center rounded-control border border-line bg-surface px-3.5 py-2 text-sm font-medium transition-colors hover:bg-raised"
             >
-              {d.settings.googleLink}
+              {value.reconnectRequired ? d.settings.googleReconnect : d.settings.googleLink}
             </a>
+          )}
+          {linked && (
+            <Button variant="danger" disabled={pending} onClick={() => startTransition(() => void unlinkGoogle())}>
+              {d.settings.googleUnlink}
+            </Button>
           )}
         </div>
       </div>

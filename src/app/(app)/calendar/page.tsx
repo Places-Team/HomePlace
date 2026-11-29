@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { canEdit } from "@/lib/auth";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
 import { prisma } from "@/lib/db";
@@ -32,13 +33,25 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     const now = new Date();
     const from = new Date(now.getFullYear(), now.getMonth() - 2, 1);
     const to = new Date(now.getFullYear() + 1, now.getMonth() + 2, 1);
-    const events = account ? await calendarEvents(user.id, from, to, 1500) : [];
+    const events = account && !account.reconnectRequiredAt ? await calendarEvents(user.id, from, to, 1500) : [];
+    const reconnect = !!account?.reconnectRequiredAt || (events === null && !!(await linkedAccount(user.id))?.reconnectRequiredAt);
     content = <div className="space-y-4">
       {!account && <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-line bg-surface px-4 py-3 text-sm text-muted">
         <span>{d.calendarPage.notLinked}</span>
         <Link href="/settings?section=integrations" className="rounded-control bg-accent px-3 py-2 font-medium text-accent-fg">{d.widgets.calendarLink}</Link>
       </div>}
-      {events === null && <Card className="border-danger/30 p-4 text-sm text-danger">{d.calendarPage.loadFailed}</Card>}
+      {reconnect ? (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-line p-4 text-sm">
+          <span>{d.calendarPage.reconnectRequired}</span>
+          {canEdit(user) && (
+            <a href="/api/auth/google/start" className="rounded-control bg-accent px-3 py-2 font-medium text-accent-fg">
+              {d.settings.googleReconnect}
+            </a>
+          )}
+        </Card>
+      ) : events === null && (
+        <Card className="border-danger/30 p-4 text-sm text-danger">{d.calendarPage.loadFailed}</Card>
+      )}
       <CalendarWorkspace events={events ?? []} d={d} locale={locale} />
     </div>;
   }

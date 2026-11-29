@@ -326,6 +326,7 @@ export async function integrationsForDisplay(userId?: string) {
       hasSecret: !!google?.clientSecret,
       source: (google?.source ?? "none") as Source,
       linkedEmail: linked?.email ?? null,
+      reconnectRequired: !!linked?.reconnectRequiredAt,
       redirectUri: googleRedirect,
     },
     prometheus: prom

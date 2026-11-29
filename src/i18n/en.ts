@@ -278,6 +278,7 @@ export const en = {
     next: "Next period",
     noEvents: "No events",
     notLinked: "Connect Google Calendar to see your events.",
+    reconnectRequired: "Google Calendar access expired.",
     loadFailed:
       "Calendar could not be loaded. Check the Google connection in Settings.",
     openGoogle: "Open in Google Calendar",
@@ -1148,6 +1149,8 @@ export const en = {
     googleHint:
       "Create an OAuth client in Google Cloud (type: web application), paste its id and secret here, then link your account. Only the calendar is read, and only for the account that links it.",
     googleRedirect: "Redirect URI — paste this into Google",
+    googleReconnect: "Reconnect Google Calendar",
+    googleReconnectRequired: "Reconnect required",
     googleLink: "Link a Google account",
     googleUnlink: "Unlink",
 

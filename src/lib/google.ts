@@ -79,7 +79,9 @@ export async function authorizeUrl(state: string): Promise<string | null> {
 
 type TokenResponse = { access_token: string; refresh_token?: string; expires_in: number; scope: string };
 
-async function tokenRequest(body: Record<string, string>): Promise<TokenResponse | null> {
+type TokenResult = { token: TokenResponse; invalidGrant?: never } | { token: null; invalidGrant?: boolean };
+
+async function tokenRequest(body: Record<string, string>): Promise<TokenResult> {
   try {
     const res = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
@@ -89,13 +91,17 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) {
-      console.error("google token request failed:", res.status, (await res.text()).slice(0, 300));
-      return null;
+      const error = await res.json().catch(() => null);
+      if (res.status === 400 && error?.error === "invalid_grant") {
+        return { token: null, invalidGrant: true };
+      }
+      console.error("google token request failed:", res.status);
+      return { token: null };
     }
-    return (await res.json()) as TokenResponse;
+    return { token: (await res.json()) as TokenResponse };
   } catch (e) {
     console.error("google token request failed:", e);
-    return null;
+    return { token: null };
   }
 }
 
@@ -104,7 +110,7 @@ export async function linkAccount(userId: string, code: string): Promise<{ ok: b
   const cfg = await googleConfig();
   if (!cfg) return { ok: false, error: "google is not configured" };
 
-  const token = await tokenRequest({
+  const { token } = await tokenRequest({
     code,
     client_id: cfg.clientId,
     client_secret: cfg.clientSecret,
@@ -126,6 +132,7 @@ export async function linkAccount(userId: string, code: string): Promise<{ ok: b
       refreshToken: await encrypt(token.refresh_token),
       expiresAt,
       scope: token.scope,
+      reconnectRequiredAt: null,
     },
     create: {
       userId,
@@ -163,29 +170,39 @@ async function fetchEmail(accessToken: string): Promise<string> {
  */
 async function accessTokenFor(userId: string): Promise<string | null> {
   const account = await prisma.googleAccount.findUnique({ where: { userId } });
-  if (!account) return null;
+  if (!account || account.reconnectRequiredAt) return null;
 
   if (account.expiresAt.getTime() - 60_000 > Date.now()) return decrypt(account.accessToken);
 
   const cfg = await googleConfig();
   if (!cfg) return null;
 
-  const token = await tokenRequest({
+  const { token, invalidGrant } = await tokenRequest({
     client_id: cfg.clientId,
     client_secret: cfg.clientSecret,
     refresh_token: await decrypt(account.refreshToken),
     grant_type: "refresh_token",
   });
-  if (!token) return null;
+  const currentLink = { userId, refreshToken: account.refreshToken, reconnectRequiredAt: null };
+  if (!token) {
+    if (invalidGrant) {
+      await prisma.googleAccount.updateMany({
+        where: { ...currentLink, accessToken: account.accessToken },
+        data: { reconnectRequiredAt: new Date() },
+      });
+    }
+    return null;
+  }
 
-  await prisma.googleAccount.update({
-    where: { userId },
+  const updated = await prisma.googleAccount.updateMany({
+    where: currentLink,
     data: {
       accessToken: await encrypt(token.access_token),
       expiresAt: new Date(Date.now() + token.expires_in * 1000),
+      ...(token.refresh_token ? { refreshToken: await encrypt(token.refresh_token) } : {}),
     },
   });
-  return token.access_token;
+  return updated.count ? token.access_token : null;
 }
 
 export type CalendarEvent = {
@@ -331,7 +348,7 @@ export async function upcomingEvents(userId: string, days = 7, limit = 10): Prom
 }
 
 export async function linkedAccount(userId: string) {
-  return prisma.googleAccount.findUnique({ where: { userId }, select: { email: true, createdAt: true } });
+  return prisma.googleAccount.findUnique({ where: { userId }, select: { email: true, createdAt: true, reconnectRequiredAt: true } });
 }
 
 export async function unlinkAccount(userId: string): Promise<void> {

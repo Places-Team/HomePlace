@@ -424,15 +424,16 @@ model AlertRule {
 // Tokens are stored encrypted (lib/secretBox.ts). One row per user: a calendar
 // is personal, and two people sharing a panel should not share a mailbox.
 model GoogleAccount {
-  userId       String   @id
-  email        String
+  userId               String   @id
+  email                String
   // Encrypted at rest.
-  accessToken  String
-  refreshToken String
-  expiresAt    DateTime
-  scope        String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  accessToken          String
+  refreshToken         String
+  expiresAt            DateTime
+  scope                String
+  reconnectRequiredAt  DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 }
 
 // A browser that asked to be notified.

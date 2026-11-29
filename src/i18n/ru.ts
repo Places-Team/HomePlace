@@ -276,6 +276,7 @@ export const ru: Dictionary = {
     next: "Следующий период",
     noEvents: "Нет событий",
     notLinked: "Подключите Google Календарь, чтобы видеть события.",
+    reconnectRequired: "Доступ к Google Calendar истёк.",
     loadFailed:
       "Не удалось загрузить календарь. Проверьте подключение Google в настройках.",
     openGoogle: "Открыть в Google Календаре",
@@ -1150,6 +1151,8 @@ export const ru: Dictionary = {
     googleHint:
       "Создайте OAuth-клиент в Google Cloud (тип: веб-приложение), вставьте сюда его id и секрет, затем привяжите аккаунт. Читается только календарь и только у того, кто привязал.",
     googleRedirect: "Redirect URI — вставьте это в Google",
+    googleReconnect: "Переподключить Google Calendar",
+    googleReconnectRequired: "Нужно переподключить",
     googleLink: "Привязать аккаунт Google",
     googleUnlink: "Отвязать",
 

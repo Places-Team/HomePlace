@@ -1,8 +1,8 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
-import { compareReleasePeers, qbitAcceptedAdd } from "./mediaDownloadStatus";
+import { compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import {
@@ -1521,7 +1521,7 @@ export async function addRawMediaRelease(input: {
   kind: MediaKind;
   query: string;
   releaseId: string;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: true; queued: boolean } | { ok: false; error: string }> {
   const query = input.query.trim().slice(0, 160);
   if (!query || !/^[a-f0-9]{24}$/.test(input.releaseId))
     return { ok: false, error: "Invalid release" };
@@ -1535,6 +1535,7 @@ export async function addRawMediaRelease(input: {
   const session = await qbitSession(config);
   if (!session) return { ok: false, error: "qBittorrent is not available" };
   const category = await arrDownloadCategory(input.kind);
+  const tag = `homeplace-${randomUUID()}`;
   try {
     const response = await fetch(`${session.cfg.url}/api/v2/torrents/add`, {
       method: "POST",
@@ -1546,6 +1547,7 @@ export async function addRawMediaRelease(input: {
       body: new URLSearchParams({
         urls: release.downloadUrl,
         category,
+        tags: tag,
       }),
       cache: "no-store",
       redirect: "error",
@@ -1553,10 +1555,42 @@ export async function addRawMediaRelease(input: {
     });
     if (!response.ok) return { ok: false, error: `qBittorrent returned HTTP ${response.status}` };
     const body = new TextDecoder().decode(await limitedBytes(response, 1024));
-    return qbitAcceptedAdd(response.status, body) ? { ok: true } : { ok: false, error: "qbitRejectedRelease" };
+    if (!qbitAcceptedAdd(response.status, body)) return { ok: false, error: "qbitRejectedRelease" };
   } catch {
     return { ok: false, error: "qBittorrent did not respond" };
   }
+  return { ok: true, queued: await confirmQueuedRelease(session, tag) };
+}
+
+async function confirmQueuedRelease(
+  session: NonNullable<Awaited<ReturnType<typeof qbitSession>>>,
+  tag: string,
+): Promise<boolean> {
+  const base = `${session.cfg.url}/api/v2/torrents`;
+  const headers = { cookie: session.cookie, referer: session.cfg.url };
+  const params = new URLSearchParams({ tag });
+  const deadline = AbortSignal.timeout(4500);
+
+  for (const delay of [0, 700, 1500]) {
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    if (deadline.aborted) break;
+    try {
+      const response = await fetch(`${base}/info?${params}`, {
+        headers, cache: "no-store", redirect: "error", signal: deadline,
+      });
+      if (!response.ok) return false;
+      if (!queuedTorrentHash(await limitedJson<unknown>(response), tag)) continue;
+      // The tag only correlates this submission with the queue entry.
+      await fetch(`${base}/deleteTags`, {
+        method: "POST", headers, body: new URLSearchParams({ tags: tag }),
+        redirect: "error", cache: "no-store", signal: AbortSignal.timeout(1000),
+      }).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 async function qbitSession(config?: NonNullable<Awaited<ReturnType<typeof qbitConfig>>>): Promise<{

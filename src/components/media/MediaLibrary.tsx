@@ -1241,7 +1241,7 @@ function ReleaseSearchPanel({
   const [sending, setSending] = useState<string | null>(null);
   const sendingLock = useRef(false);
   const [sendError, setSendError] = useState<{ id: string; message: string } | null>(null);
-  const [sent, setSent] = useState<Set<string>>(new Set());
+  const [sent, setSent] = useState<Map<string, "queued" | "accepted">>(new Map());
   const [releasePending, startReleaseTransition] = useTransition();
 
   const search = () => {
@@ -1288,7 +1288,7 @@ function ReleaseSearchPanel({
       });
       const result = await response.json();
       if (response.ok && result.ok) {
-        setSent(current => new Set(current).add(releaseId));
+        setSent(current => new Map(current).set(releaseId, result.queued === true ? "queued" : "accepted"));
         return;
       }
       const errors: Record<string, string> = {
@@ -1441,7 +1441,9 @@ function ReleaseSearchPanel({
               </div>
               {sent.has(release.id) && (
                 <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span className="text-ok">{d.media.qbitAcceptedRelease}</span>
+                  <span className={sent.get(release.id) === "queued" ? "text-ok" : "text-muted"}>
+                    {sent.get(release.id) === "queued" ? d.media.qbitQueuedRelease : d.media.qbitAcceptedRelease}
+                  </span>
                   <Button size="sm" onClick={onOpenDownloads}>{d.media.openDownloads}</Button>
                 </div>
               )}

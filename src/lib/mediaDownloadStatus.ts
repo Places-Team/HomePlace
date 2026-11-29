@@ -14,3 +14,12 @@ export function qbitAcceptedAdd(status: number, body: string) {
   // The Web API can return a successful HTTP status with "Fails." in the body.
   return status >= 200 && status < 300 && (result === "ok." || result === "ok" || result === "");
 }
+
+export function queuedTorrentHash(rows: unknown, tag: string): string | undefined {
+  if (!Array.isArray(rows)) return;
+  for (const row of rows) {
+    if (typeof row?.hash !== "string" || !/^[a-f0-9]{40,64}$/i.test(row.hash) ||
+        typeof row.tags !== "string" || !row.tags.split(",").some((value: string) => value.trim() === tag)) continue;
+    return row.hash;
+  }
+}

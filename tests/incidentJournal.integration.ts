@@ -373,6 +373,7 @@ test("disk, mount and HTTP histories link only configured incidents in sequence"
     },
   });
   await ingestObservations(mountSource, { checkpoint: "1", previousCheckpoint: null, replay: true, observations: [
+    mount("vault", 1, "matched"), mount("unobserved", 2, "matched"),
     mount("vault", 30, "missing"), mount("vault", 90, "matched"), mount("other", 40, "missing"), mount("late", 301, "missing"),
   ] }, at(500));
   const probe = (id: string, seconds: number, ok = false) => prisma.$transaction(tx => recordHttpIncident(tx, { id, title: id },
@@ -391,6 +392,13 @@ test("disk, mount and HTTP histories link only configured incidents in sequence"
     ["filesystem.mount", "/vault", at(30), at(90)],
     ["network.http", "nextcloud-chain", at(45), at(120)],
   ]);
+  const mounts = new Map(detail?.mountChecks.map(row => [row.resourceId, row]));
+  assert.deepEqual(mounts.get("vault"), {
+    sourceId: mountSource, resourceId: "vault", path: "/vault", state: "matched", at: at(1), backingMount: "/vault",
+  });
+  assert.equal(mounts.get("unobserved")?.at, null);
+  assert.equal(mounts.get("late")?.state, "unknown");
+  assert.equal(mounts.has("other"), false);
   for (const related of detail?.relatedIncidents ?? []) {
     const downstream = await readIncident(related.id, settings);
     assert.deepEqual(downstream?.relatedIncidents.map(row => [row.id, row.kind, row.label]), [

@@ -89,8 +89,34 @@ function configuredDependencies(configuration: string | undefined): Dependency[]
   }
 }
 
+type IncidentInterval = IncidentIdentity & { lastObservedAt: Date; recoveredAt: Date | null };
+
+export async function incidentMountChecks(incident: IncidentInterval, configuration: string | undefined) {
+  if (incident.kind !== "disk.link") return [];
+  const targets = new Map(configuredDependencies(configuration)
+    .filter(({ disk }) => matchesResource(disk, incident))
+    .map(({ mount }) => [JSON.stringify([mount.sourceId, mount.resourceId]), mount]));
+  const observedAt = { gte: incident.startedAt, lte: incident.recoveredAt ?? incident.lastObservedAt };
+
+  return Promise.all([...targets.values()].map(async (mount) => {
+    const sample = await prisma.monitorObservation.findFirst({
+      where: { ...mount, kind: "filesystem.sample", observedAt },
+      orderBy: [{ observedAt: "desc" }, { eventId: "desc" }],
+      select: { observedAt: true, facts: true },
+    });
+    const reading = sample && decodeFilesystemReading(sample.facts);
+    return {
+      ...mount,
+      path: reading?.path ?? mount.resourceId,
+      state: reading?.mountState ?? "unknown" as const,
+      at: reading ? sample?.observedAt ?? null : null,
+      backingMount: reading?.backingMount ?? null,
+    };
+  }));
+}
+
 export async function incidentServiceChecks(
-  incident: IncidentIdentity & { lastObservedAt: Date; recoveredAt: Date | null },
+  incident: IncidentInterval,
   configuration: string | undefined,
 ) {
   if (incident.kind !== "disk.link" && incident.kind !== "filesystem.mount") return [];

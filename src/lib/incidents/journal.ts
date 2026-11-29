@@ -11,7 +11,7 @@ import { recordFilesystem } from "./filesystems";
 import { recordAvailability } from "./availability";
 import { recordBackup } from "./backups";
 import { recordSmartReading, SMART_SOURCE } from "./smartHistory";
-import { incidentServiceChecks, relatedDiskIncidents } from "./relatedIncidents";
+import { incidentMountChecks, incidentServiceChecks, relatedDiskIncidents } from "./relatedIncidents";
 import { pressureSignalForKind, pressureSignals } from "./hostPressurePolicy";
 
 const LINK_KINDS = ["disk.link-lost", "disk.link-recovered"];
@@ -256,7 +256,7 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     : row.kind === SOURCE_HEARTBEAT_KIND ? SOURCE_HEARTBEAT_KIND
     : pressure ? pressure.sampleKind
     : { notIn: ["filesystem.sample", "availability.sample", "backup.sample", "disk.smart-reading", "docker.observation", "network.observation", "media.queue-observation", SOURCE_HEARTBEAT_KIND, ...Object.values(pressureSignals).map(signal => signal.sampleKind), ...OOM_KINDS] };
-  const [recent, legacySmart, linkedSmart, openingObservation, relatedIncidents, serviceChecks] = await Promise.all([
+  const [recent, legacySmart, linkedSmart, openingObservation, relatedIncidents, serviceChecks, mountChecks] = await Promise.all([
     isPointIncident(row.kind) ? [] : prisma.monitorObservation.findMany({
       where: {
         ...where, observedAt: { gte: row.startedAt, lte: row.lastObservedAt }, eventId: { not: row.openingEventId },
@@ -274,9 +274,10 @@ export async function readIncident(id: string, links = process.env.HOMEPLACE_INC
     prisma.monitorObservation.findUnique({ where: { sourceId_eventId: { sourceId: row.sourceId, eventId: row.openingEventId } } }),
     relatedDiskIncidents(row, links),
     incidentServiceChecks(row, links),
+    incidentMountChecks(row, links),
   ]);
   const timeline = recent.reverse();
   if (openingObservation) timeline.unshift(openingObservation);
   const currentSmart = linkedSmart && (!legacySmart || linkedSmart.observedAt >= legacySmart.observedAt) ? linkedSmart : legacySmart;
-  return { ...summarize(row), timeline, currentSmart, linkedSmart, openingObservation, relatedIncidents, serviceChecks };
+  return { ...summarize(row), timeline, currentSmart, linkedSmart, openingObservation, relatedIncidents, serviceChecks, mountChecks };
 }

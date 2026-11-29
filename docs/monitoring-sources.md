@@ -209,3 +209,8 @@ Disk and mount incident details include HTTP evidence for their configured
 response status. An HTTP incident opened during the same observation window
 is shown separately. Evidence outside the window does not establish service
 availability during the incident. The journal does not infer causation.
+
+For disk link incidents, the same dependency mapping shows the latest retained
+mount reading inside the incident interval, with the observation time and
+backing mount when it differs. A healthy observation after recovery does not
+confirm the mount was healthy during the interruption.

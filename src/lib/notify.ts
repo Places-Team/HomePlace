@@ -159,6 +159,7 @@ export type Notification = {
   channels?: ("push" | "link" | "telegram" | "ntfy" | "webhook" | "email")[];
   title: string;
   body: string;
+  telegramMessage?: { title: string; body: string };
   /** Local destination opened when a browser or Link alert is selected. */
   url?: string;
   /** info | warn | error — decides the ntfy priority and the webhook field. */
@@ -259,8 +260,9 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
         }
       } catch { /* Invalid app URL. */ }
     }
+    const telegramMessage = message.telegramMessage ?? message;
     jobs.push(
-      sendTelegram(`<b>${escapeHtml(message.title)}</b>\n${escapeHtml(message.body)}${destination}`)
+      sendTelegram(`<b>${escapeHtml(telegramMessage.title)}</b>\n${escapeHtml(telegramMessage.body)}${destination}`)
         .then((r) => {
           result.telegram = r.ok;
           if (!r.ok) retryChannels.push("telegram");

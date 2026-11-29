@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { settings } from "../config";
 import { prisma } from "../db";
 import { notify } from "../notify";
+import { incidentTelegramMessage } from "./telegramMessage";
 import { incidentDeliveryDecision, incidentMessage, nextDeliveryAttempt } from "./notificationPolicy";
 
 const DEFAULT_CHANNELS = ["push", "link", "telegram"] as const;
@@ -64,9 +65,17 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
           id, userId: user.id, type: "incident", severity, title: message.title, detail: message.body, actor: incidentId,
         } });
       }));
-      const message = incidentMessage(kind, settings.defaultLocale(), incident.kind);
+      const locale = settings.defaultLocale();
+      const message = incidentMessage(kind, locale, incident.kind);
+      const observation = channels.includes("telegram") ? await prisma.monitorObservation.findUnique({
+        where: { sourceId_eventId: { sourceId: incident.sourceId, eventId } },
+        select: { resourceId: true, kind: true, facts: true },
+      }) : null;
       const result = await send({
-        ...message, url: link, tag: `incident:${incidentId}`, type: docker ? "container" : "incident", severity, urgent: severity === "error",
+        ...message,
+        telegramMessage: incidentTelegramMessage(message, incident.kind, locale,
+          observation?.resourceId === incident.resourceId ? observation : null),
+        url: link, tag: `incident:${incidentId}`, type: docker ? "container" : "incident", severity, urgent: severity === "error",
         channels, recipientUserIds: recipients.map(user => user.id),
       });
       quiet = result.quiet;

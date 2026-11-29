@@ -13,6 +13,7 @@ import { proxmoxAvailability } from "../src/lib/proxmox";
 import { savePbs } from "../src/lib/services";
 import { collectBackups } from "../src/lib/incidents/collectBackups";
 import { listBackupReadings } from "../src/lib/incidents/backups";
+import { incidentTelegramMessage } from "../src/lib/incidents/telegramMessage";
 import { dispatchIncidentTransitions } from "../src/lib/incidents/dispatch";
 import type { DeliveryResult, Notification } from "../src/lib/notify";
 import { notificationFeed } from "../src/lib/notifications";
@@ -857,6 +858,23 @@ test("PBS collection preserves a coverage incident across permission loss and cl
   assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "recovered" }))[0].id, active.id);
 });
 
+test("Telegram distinguishes Docker replacements and reports measured disk latency", () => {
+  const generic = { title: "Restart detected", body: "Docker" };
+  const docker = { label: "media-web", host: "Server", status: "replaced" };
+  assert.deepEqual(incidentTelegramMessage(generic, "docker.restart", "en", {
+    kind: "docker.observation", facts: JSON.stringify(docker),
+  }), { title: "Container replaced", body: "media-web · Server" });
+  assert.equal(incidentTelegramMessage(generic, "docker.restart", "en", {
+    kind: "docker.observation", facts: JSON.stringify({ ...docker, label: "https://host/?token=secret" }),
+  }), undefined);
+  assert.deepEqual(incidentTelegramMessage({ title: "Incident opened", body: "Sustained disk read latency" },
+    "disk.read-latency", "en", {
+      kind: "disk.read-latency-sample",
+      facts: JSON.stringify({ label: "Storage · sdc", minimum: 0.054, maximum: 0.067 }),
+    },
+  ), { title: "Incident opened", body: "Sustained disk read latency\nStorage · sdc · 54–67 ms" });
+});
+
 test("incident queue retries only failed channels and writes one authorized feed entry", async (t) => {
   t.after(() => prisma.$disconnect());
   await prisma.incidentTransition.updateMany({ where: { deliveryState: "pending" }, data: { deliveryState: "suppressed" } });
@@ -887,6 +905,8 @@ test("incident queue retries only failed channels and writes one authorized feed
   await dispatchIncidentTransitions(when, send);
   await dispatchIncidentTransitions(when, send);
   assert.equal(sendCalls.length, 1);
+  assert.match(sendCalls[0].telegramMessage?.body ?? "", /10\.0 GiB/);
+  assert.doesNotMatch(sendCalls[0].body, /10\.0 GiB/);
   assert.deepEqual(sendCalls[0].recipientUserIds, ["incident-admin"]);
   const afterRetry = new Date(when.getTime() + 31_000);
   await dispatchIncidentTransitions(afterRetry, send);
@@ -918,6 +938,10 @@ test("incident queue retries only failed channels and writes one authorized feed
   await dispatchIncidentTransitions(recovery, send);
   assert.equal(sendCalls[3].severity, "info");
   assert.equal(sendCalls[3].url, sendCalls[0].url);
+  const recoveryText = sendCalls[3].telegramMessage?.body ?? "";
+  assert.match(recoveryText, /50\.0 GiB/);
+  assert.doesNotMatch(recoveryText, /10\.0 GiB/);
+
 });
 
 test("fresh OOMs notify once per source and kind within five minutes", async (t) => {

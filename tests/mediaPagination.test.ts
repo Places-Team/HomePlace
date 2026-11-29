@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, mediaRequestsHref, mediaRequestsLoginHref, mediaLoginReturnPath, readMediaRequestView, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, mediaRequestsHref, mediaLoginHref, mediaLoginReturnPath, readMediaRequestView, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
 
 test("appending a media page preserves earlier batches and removes duplicate titles by type and ID", () => {
   const movie = { kind: "movie", id: 1, title: "First", rating: 5 };
@@ -56,11 +56,21 @@ test("request view links preserve localized searches and recognized filters", ()
 
 test("media login returns only to the known local request view", () => {
   const view = readMediaRequestView("Балерина & 2025", "library");
-  const login = new URL(mediaRequestsLoginHref(view), "https://homeplace.example");
+  const login = new URL(mediaLoginHref("requests", view), "https://homeplace.example");
   assert.equal(login.pathname, "/login");
   const params = login.searchParams;
   assert.equal(mediaLoginReturnPath(params.get("next"), params.get("tab"), params.get("q"), params.get("filter")), mediaRequestsHref(view));
   assert.equal(mediaLoginReturnPath("media", "//outside.example", "query", "library"), "/media");
   assert.equal(mediaLoginReturnPath("https://outside.example", "requests", "query", "library"), undefined);
   assert.equal(mediaLoginReturnPath("media", "requests", "//outside.example", "https://outside.example"), "/media?tab=requests&q=%2F%2Foutside.example");
+});
+
+test("login preserves each supported Media tab", () => {
+  for (const tab of ["downloads", "history", "library", "health"] as const) {
+    const auth = new URL(mediaLoginHref(tab, { query: "ignored", filter: "attention" }), "https://homeplace.example");
+    assert.equal(auth.searchParams.get("tab"), tab);
+    assert.equal(auth.searchParams.has("q"), false);
+    assert.equal(mediaLoginReturnPath("media", tab, "ignored", "attention"), "/media?tab=" + tab);
+  }
+  assert.equal(mediaLoginReturnPath("media", "discover", undefined, undefined), "/media");
 });

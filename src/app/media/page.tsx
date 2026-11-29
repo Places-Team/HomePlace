@@ -3,7 +3,7 @@ import { AppShell } from "@/components/AppShell";
 import MediaLoading from "./MediaLoading";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
-import { mediaRequestsLoginHref, readMediaRequestView } from "@/lib/mediaPagination";
+import { mediaLoginHref, readMediaRequestView, readMediaTab } from "@/lib/mediaPagination";
 import {
   discoverMedia,
   jellyfinLibrary,
@@ -35,8 +35,8 @@ function within<T>(
 export default async function MediaPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string | string[]; filter?: string | string[] }> }) {
   const { tab: requestedTab, q, filter } = await searchParams;
   const requestView = readMediaRequestView(q, filter);
-  const initialTab = requestedTab === "requests" || requestedTab === "downloads" || requestedTab === "history" || requestedTab === "library" || requestedTab === "health" ? requestedTab : "discover";
-  const user = await pageUser(initialTab === "requests" ? mediaRequestsLoginHref(requestView) : "/login?next=media");
+  const initialTab = readMediaTab(requestedTab);
+  const user = await pageUser(mediaLoginHref(initialTab, requestView));
   return (
     <AppShell user={user}>
       <Suspense fallback={<MediaLoading />}>

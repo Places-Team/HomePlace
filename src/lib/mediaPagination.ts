@@ -81,13 +81,20 @@ export function mediaRequestsHref(view: RequestView): string {
   return `/media?${mediaRequestViewParams(view)}`;
 }
 
-export function mediaRequestsLoginHref(view: RequestView): string {
-  const params = mediaRequestViewParams(view);
+export function readMediaTab(tab: unknown) {
+  return tab === "requests" || tab === "downloads" || tab === "history" || tab === "library" || tab === "health" ? tab : "discover";
+}
+
+export function mediaLoginHref(tab: ReturnType<typeof readMediaTab>, view: RequestView): string {
+  const params = tab === "requests" ? mediaRequestViewParams(view) : new URLSearchParams();
+  if (tab !== "requests" && tab !== "discover") params.set("tab", tab);
   params.set("next", "media");
   return `/login?${params}`;
 }
 
 export function mediaLoginReturnPath(next: unknown, tab: unknown, query: unknown, filter: unknown) {
   if (next !== "media") return;
-  return tab === "requests" ? mediaRequestsHref(readMediaRequestView(query, filter)) : "/media";
+  const target = readMediaTab(tab);
+  if (target === "requests") return mediaRequestsHref(readMediaRequestView(query, filter));
+  return target === "discover" ? "/media" : `/media?tab=${target}`;
 }

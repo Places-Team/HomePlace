@@ -4,7 +4,7 @@ import { currentUser } from "@/lib/session";
 import { settings } from "@/lib/config";
 import { dict, lookup } from "@/i18n";
 import { incidentReviewPath, validIncidentId } from "@/lib/incidents/reviewPath";
-import { mediaLoginReturnPath, readMediaRequestView } from "@/lib/mediaPagination";
+import { mediaLoginReturnPath, readMediaRequestView, readMediaTab } from "@/lib/mediaPagination";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <h1 className="text-2xl font-semibold tracking-tight">{d.auth.signIn}</h1>
       </div>
 
-      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} returnToMedia={!!mediaReturn} requestView={mediaReturn && query.tab === "requests" ? readMediaRequestView(query.q, query.filter) : undefined} />
+      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} mediaTab={mediaReturn ? readMediaTab(query.tab) : undefined} requestView={mediaReturn && query.tab === "requests" ? readMediaRequestView(query.q, query.filter) : undefined} />
     </main>
   );
 }

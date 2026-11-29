@@ -29,3 +29,12 @@ export function jellyfinWebBase(options: {
 export function jellyfinNativeLink(template: string, id: string): string {
   return template.replaceAll("{id}", encodeURIComponent(id));
 }
+
+export function seerrJellyfinItemId(
+  media: { jellyfinMediaId?: unknown; jellyfinMediaId4k?: unknown },
+  is4k: boolean,
+): string | undefined {
+  const id = is4k ? media.jellyfinMediaId4k : media.jellyfinMediaId;
+  if (typeof id !== "string" || !/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id)) return;
+  return id.replaceAll("-", "").toLowerCase();
+}

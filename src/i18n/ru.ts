@@ -199,6 +199,7 @@ export const ru: Dictionary = {
     requestQueueWarning: "Загрузка требует внимания",
     requestFileDownloaded: "Файл скачан",
     requestInLibrary: "В медиатеке",
+    openJellyfin: "Открыть в Jellyfin",
     requestFilterAttention: "Требуют внимания",
     requestFilterActive: "В работе",
     requestPartlyInLibrary: "Частично в медиатеке",

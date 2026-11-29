@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isHomeNetworkHost, jellyfinNativeLink, jellyfinWebBase, jellyfinWebLink } from "../src/lib/jellyfinLinks";
+import { isHomeNetworkHost, jellyfinNativeLink, jellyfinWebBase, jellyfinWebLink, seerrJellyfinItemId } from "../src/lib/jellyfinLinks";
 
 test("Jellyfin local routing recognizes private and local hosts", () => {
   for (const host of ["192.168.0.68", "10.0.0.2", "172.16.4.9", "homeplace.local", "localhost", "server"]) {
@@ -32,4 +32,14 @@ test("Jellyfin web base never falls back to the HomePlace origin", () => {
     jellyfinWebBase({ publicUrl: "https://jf.example.com", localUrl: "http://192.168.0.68:8096", preferLocal: true }),
     "http://192.168.0.68:8096"
   );
+});
+
+test("selects a validated Jellyfin item ID for the requested quality", () => {
+  const standard = "a".repeat(32);
+  const ultraHd = "00000000-0000-4000-8000-000000000001";
+  const media = { jellyfinMediaId: standard, jellyfinMediaId4k: ultraHd };
+  assert.equal(seerrJellyfinItemId(media, false), standard);
+  assert.equal(seerrJellyfinItemId(media, true), ultraHd.replaceAll("-", ""));
+  assert.equal(seerrJellyfinItemId({ jellyfinMediaId: standard }, true), undefined);
+  assert.equal(seerrJellyfinItemId({ jellyfinMediaId: "https://invalid.example/" }, false), undefined);
 });

@@ -203,6 +203,7 @@ export const en = {
     requestQueueWarning: "Download needs attention",
     requestFileDownloaded: "File downloaded",
     requestInLibrary: "In library",
+    openJellyfin: "Open in Jellyfin",
     requestFilterAttention: "Needs attention",
     requestFilterActive: "In progress",
     requestPartlyInLibrary: "Partially in library",

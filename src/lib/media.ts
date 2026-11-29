@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
+import { seerrJellyfinItemId } from "./jellyfinLinks";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
 import { createRequestMetadataCache } from "./mediaRequestMetadata";
 import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
@@ -80,6 +81,7 @@ export type MediaRequest = {
   kind: MediaKind;
   status: string;
   libraryAvailability?: RequestLibraryAvailability;
+  jellyfinItemId?: string;
   requestedBy: string;
   createdAt: string;
   poster?: string;
@@ -792,9 +794,11 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
     const is4k = raw.is4k === true;
     const externalServiceId = mediaServiceId(is4k ? media.externalServiceId4k : media.externalServiceId);
     const serverId = mediaServiceId((is4k ? media.serviceId4k : media.serviceId) ?? raw.serverId, 0);
+    const jellyfinItemId = seerrJellyfinItemId(media, is4k);
     let poster = tmdbImage(media.posterPath, "w500");
-    if (!poster && media.jellyfinMediaId) {
-      poster = `/api/media/jellyfin-image/${encodeURIComponent(String(media.jellyfinMediaId))}`;
+    const posterItemId = jellyfinItemId ?? seerrJellyfinItemId(media, false);
+    if (!poster && posterItemId) {
+      poster = `/api/media/jellyfin-image/${posterItemId}`;
     }
 
     // Seerr omits TMDB metadata from the request list. Its detail endpoint
@@ -861,6 +865,7 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
       serverId,
       is4k,
       libraryAvailability: seerrLibraryAvailability(media, is4k),
+      jellyfinItemId,
       kind,
       status:
         ["pending", "approved", "declined", "failed", "completed"][

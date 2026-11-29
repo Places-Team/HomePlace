@@ -921,6 +921,16 @@ export function MediaLibrary({
                         ? d.media.requestQueueError : d.media.requestQueueWarning)}
                     </p>
                   )}
+                  {availability && item.jellyfinItemId && webBase && (
+                    <a
+                      href={webLink(item.jellyfinItemId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex rounded-control border border-line px-2.5 py-1.5 text-xs font-medium hover:border-accent hover:text-accent focus-visible:outline focus-visible:outline-accent"
+                    >
+                      {d.media.openJellyfin}
+                    </a>
+                  )}
                 </div>
                 <Badge
                   tone={

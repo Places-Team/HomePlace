@@ -5,6 +5,7 @@ import { mediaYear, mediaYearPath } from "./mediaPagination";
 import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
+import { readMediaServiceHealth, type MediaServiceIssue } from "./mediaServiceHealth";
 import {
   jellyfinAuthHeaders,
   jellyfinConfig,
@@ -180,14 +181,7 @@ export type DownloadItem = {
   category: string;
 };
 
-export type MediaServiceIssue = {
-  key: string;
-  service: "sonarr" | "radarr";
-  server: string;
-  severity: "warning" | "error";
-  source: string;
-  message: string;
-};
+export type { MediaServiceIssue } from "./mediaServiceHealth";
 
 export type RawMediaRelease = {
   id: string;
@@ -384,79 +378,39 @@ function servarrBase(server: Record<string, any>): string | null {
   }
 }
 
-/** Read Sonarr and Radarr health without exposing their API keys to the client. */
+/** Read configured media services without exposing API keys to the client. */
 export async function mediaServiceIssues(): Promise<MediaServiceIssue[]> {
-  const services = ["sonarr", "radarr"] as const;
-  const groups = await Promise.all(
-    services.map(async (service) => {
-      const payload = await overseerrGetValue(`/settings/${service}`);
-      const servers = Array.isArray(payload)
-        ? payload
-        : Array.isArray(payload?.results)
-          ? payload.results
-          : [];
-      return Promise.all(
-        servers.slice(0, 10).map(async (server: Record<string, any>) => {
-          const base = servarrBase(server);
-          const serverName = String(
-            server.name ?? (service === "sonarr" ? "Sonarr" : "Radarr"),
-          ).slice(0, 100);
-          const apiKey = String(server.apiKey ?? "").trim();
-          if (!base || !apiKey) return [];
-          try {
-            const response = await fetch(`${base}/api/v3/health`, {
-              headers: { "X-Api-Key": apiKey },
-              cache: "no-store",
-              signal: AbortSignal.timeout(4000),
-            });
-            if (!response.ok)
-              return [
-                {
-                  key: `${service}:${server.id}:http`,
-                  service,
-                  server: serverName,
-                  severity: "error" as const,
-                  source: "Connection",
-                  message: `${serverName} returned HTTP ${response.status}`,
-                },
-              ];
-            const health = await limitedJson<Record<string, any>[]>(response);
-            return (Array.isArray(health) ? health : [])
-              .map((issue, index): MediaServiceIssue | null => {
-                const message = String(issue.message ?? "")
-                  .trim()
-                  .slice(0, 500);
-                if (!message) return null;
-                const source = String(issue.source ?? "Health")
-                  .trim()
-                  .slice(0, 100);
-                return {
-                  key: `${service}:${server.id}:${source}:${index}`,
-                  service,
-                  server: serverName,
-                  severity: issue.type === "error" ? "error" : "warning",
-                  source,
-                  message,
-                };
-              })
-              .filter((issue): issue is MediaServiceIssue => !!issue);
-          } catch {
-            return [
-              {
-                key: `${service}:${server.id}:offline`,
-                service,
-                server: serverName,
-                severity: "error" as const,
-                source: "Connection",
-                message: `${serverName} did not respond within 4 seconds`,
-              },
-            ];
-          }
-        }),
-      );
-    }),
-  );
-  return groups.flat(2);
+  const arrServices = ["sonarr", "radarr"] as const;
+  const readArr = async (service: (typeof arrServices)[number]) => {
+    const payload = await overseerrGetValue(`/settings/${service}`);
+    const servers = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.results) ? payload.results : [];
+    const groups = await Promise.all(servers.slice(0, 10).map((server: Record<string, any>) => {
+      const url = servarrBase(server);
+      const apiKey = String(server.apiKey ?? "").trim();
+      if (!url || !apiKey) return [];
+      return readMediaServiceHealth({
+        service,
+        id: String(server.id),
+        server: String(server.name ?? (service === "sonarr" ? "Sonarr" : "Radarr")).slice(0, 100),
+        url,
+        apiKey,
+      });
+    }));
+    return groups.flat();
+  };
+  const readProwlarr = async () => {
+    const config = await prowlarrConfig();
+    return config ? readMediaServiceHealth({
+      ...config,
+      service: "prowlarr",
+      id: "default",
+      server: "Prowlarr",
+    }) : [];
+  };
+  const groups = await Promise.all([...arrServices.map(readArr), readProwlarr()]);
+  return groups.flat();
 }
 
 const searchCommand = /^(episode|season|series|movie|movies|missingepisode|cutoffunmet).*search$/i;

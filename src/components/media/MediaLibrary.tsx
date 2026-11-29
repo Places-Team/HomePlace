@@ -1896,7 +1896,7 @@ function ServiceIssuesPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{issue.server}</span>
                 <Badge tone={issue.severity === "error" ? "danger" : "warn"}>
-                  {issue.service === "sonarr" ? "Sonarr" : "Radarr"}
+                  {{ sonarr: "Sonarr", radarr: "Radarr", prowlarr: "Prowlarr" }[issue.service]}
                 </Badge>
                 <span className="text-xs text-faint">{issue.source}</span>
               </div>

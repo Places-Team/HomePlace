@@ -138,11 +138,11 @@ export const en = {
     serviceIssues: "Media service issues",
     serviceHealth: "Service health",
     serviceIssuesHint:
-      "Live Sonarr and Radarr health. HomePlace refreshes this automatically.",
+      "Warnings from Sonarr, Radarr and Prowlarr.",
     refreshIssues: "Refresh",
     showAllIssues: "Show all {count} issues",
     hideIssues: "Collapse issues",
-    servicesHealthy: "Sonarr and Radarr are healthy",
+    servicesHealthy: "No media service issues",
     servicesHealthyHint: "No current service warnings or connection errors.",
     contentType: "Media type",
     discover: "Discover",

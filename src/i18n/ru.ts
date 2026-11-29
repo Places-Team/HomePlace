@@ -135,11 +135,11 @@ export const ru: Dictionary = {
     serviceIssues: "Проблемы медиасервисов",
     serviceHealth: "Состояние",
     serviceIssuesHint:
-      "Состояние Sonarr и Radarr. HomePlace обновляет его автоматически.",
+      "Предупреждения от Sonarr, Radarr и Prowlarr.",
     refreshIssues: "Обновить",
     showAllIssues: "Показать все проблемы: {count}",
     hideIssues: "Свернуть проблемы",
-    servicesHealthy: "Sonarr и Radarr работают нормально",
+    servicesHealthy: "Нет проблем с медиасервисами",
     servicesHealthyHint: "Нет предупреждений и ошибок подключения.",
     contentType: "Тип медиа",
     discover: "Обзор",

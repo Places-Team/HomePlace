@@ -255,12 +255,14 @@ export async function searchMedia(input: {
   query?: string;
   kind?: "all" | MediaKind;
   page?: number;
+  year?: number;
 }) {
   const user = await requireUser();
   return discoverMedia({
     query: input.query?.trim().slice(0, 120),
     kind: input.kind === "movie" || input.kind === "tv" ? input.kind : "all",
     page: Math.max(1, Math.min(100, Number(input.page) || 1)),
+    year: input.year,
     locale: user.locale === "ru" ? "ru" : "en",
   });
 }

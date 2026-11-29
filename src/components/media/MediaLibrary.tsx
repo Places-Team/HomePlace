@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   addWatchEntry,
   cancelMediaRequest,
@@ -28,6 +28,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
+import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
 import { Dialog } from "@/components/Dialog";
@@ -131,14 +132,28 @@ export function MediaLibrary({
   // widget. Keep that API stable while this workspace uses its own vocabulary.
   const d = { ...dictionary, media: dictionary.mediaCenter } as MediaDictionary;
   const [tab, setTab] = useState<Tab>(initialTab);
-  const [result, setResult] = useState(initialDiscover);
+  const [result, setResult] = useState<Omit<DiscoverResult, "items"> & {
+    batches: MediaCard[][]; query: string; year?: number; kind: "all" | MediaCard["kind"];
+  }>(() => ({
+    configured: initialDiscover.configured,
+    unavailable: initialDiscover.unavailable,
+    page: initialDiscover.page,
+    pages: initialDiscover.pages,
+    batches: appendMediaPage([], initialDiscover.items),
+    query: "",
+    kind: "all",
+  }));
+  const discoveryLock = useRef(false);
+  const [searching, setSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState("");
   const [discoverLoaded, setDiscoverLoaded] = useState(initialTab === "discover");
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "movie" | "tv">("all");
   const [year, setYear] = useState("");
   const [rating, setRating] = useState("0");
   const [availability, setAvailability] = useState("all");
-  const [sort, setSort] = useState("popularity");
+  const [sort, setSort] = useState("default");
   const [message, setMessage] = useState("");
   const [selected, setSelected] = useState<MediaCard | null>(null);
   const [selectedDetails, setSelectedDetails] =
@@ -219,18 +234,16 @@ export function MediaLibrary({
 
   const filtered = useMemo(() => {
     const minRating = Number(rating) || 0;
-    const wantedYear = Number(year) || 0;
-    return result.items
-      .filter((item) => !wantedYear || item.year === wantedYear)
+    return result.batches.flatMap((batch) => batch
       .filter((item) => (item.rating ?? 0) >= minRating)
       .filter((item) => availability === "all" || item.status === availability)
       .sort((a, b) => {
         if (sort === "rating") return (b.rating ?? 0) - (a.rating ?? 0);
         if (sort === "year") return (b.year ?? 0) - (a.year ?? 0);
         if (sort === "title") return a.title.localeCompare(b.title);
-        return (b.popularity ?? 0) - (a.popularity ?? 0);
-      });
-  }, [availability, rating, result.items, sort, year]);
+        return 0;
+      }));
+  }, [availability, rating, result.batches, sort]);
 
   const libraryItems = useMemo(() => {
     const needle = libraryQuery.trim().toLocaleLowerCase();
@@ -264,25 +277,37 @@ export function MediaLibrary({
     [library.items],
   );
 
-  function runSearch(nextPage = 1, append = false) {
-    setMessage("");
-    startTransition(async () => {
-      const next = await searchMedia({ query, kind, page: nextPage });
-      setResult(
-        append ? { ...next, items: [...result.items, ...next.items] } : next,
-      );
+  async function runSearch(nextQuery: string, nextKind: typeof kind, nextYear: number | undefined, page = 1) {
+    if (discoveryLock.current) return;
+    discoveryLock.current = true;
+    const append = page > 1;
+    setDiscoveryError("");
+    (append ? setLoadingMore : setSearching)(true);
+    try {
+      const { items, ...next } = await searchMedia({ query: nextQuery, kind: nextKind, year: nextYear, page });
+      if (next.unavailable || (append && (!next.configured || next.page < page))) {
+        setDiscoveryError(append ? d.media.loadMoreFailed : d.media.discoveryUnavailable);
+        return;
+      }
+      setResult(current => ({
+        ...next,
+        batches: appendMediaPage(append ? current.batches : [], items),
+        query: nextQuery,
+        year: nextYear,
+        kind: nextKind,
+      }));
+    } catch {
+      setDiscoveryError(append ? d.media.loadMoreFailed : d.media.discoveryUnavailable);
+    } finally {
       setDiscoverLoaded(true);
-    });
+      (append ? setLoadingMore : setSearching)(false);
+      discoveryLock.current = false;
+    }
   }
 
   function selectKind(nextKind: typeof kind) {
-    setKind(nextKind);
-    if (tab !== "discover") return;
-    setMessage("");
-    startTransition(async () => {
-      setResult(await searchMedia({ query, kind: nextKind }));
-      setDiscoverLoaded(true);
-    });
+    if (tab === "library") setKind(nextKind);
+    else if (nextKind !== result.kind) void runSearch(result.query, nextKind, result.year);
   }
 
   function sendRequest(
@@ -309,9 +334,9 @@ export function MediaLibrary({
           setRequests(response.requests);
         setResult((current) => ({
           ...current,
-          items: current.items.map((entry) =>
-            entry.id === item.id ? { ...entry, status: "requested" } : entry,
-          ),
+          batches: current.batches.map(batch => batch.map(entry =>
+            entry.kind === item.kind && entry.id === item.id ? { ...entry, status: "requested" } : entry,
+          )),
         }));
         setSelected(null);
         setSelectedDetails(null);
@@ -460,10 +485,7 @@ export function MediaLibrary({
               setTab(item.key);
               window.history.replaceState(null, "", item.key === "discover" ? "/media" : `/media?tab=${item.key}`);
               if (item.key === "discover" && !discoverLoaded) {
-                startTransition(async () => {
-                  setResult(await searchMedia({ query, kind }));
-                  setDiscoverLoaded(true);
-                });
+                void runSearch(result.query, result.kind, result.year);
               }
             }}
             className={`border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${tab === item.key ? "border-accent text-text" : "border-transparent text-muted hover:text-text"}`}
@@ -504,10 +526,10 @@ export function MediaLibrary({
             <button
               key={item.key}
               type="button"
-              aria-pressed={kind === item.key}
-              disabled={pending}
+              aria-pressed={(tab === "discover" ? result.kind : kind) === item.key}
+              disabled={pending || (tab === "discover" && (searching || loadingMore))}
               onClick={() => selectKind(item.key)}
-              className={`flex min-w-0 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition ${kind === item.key ? "border-accent bg-accent/10 text-accent shadow-sm" : "border-line bg-surface text-muted hover:border-accent/50 hover:text-text"}`}
+              className={`flex min-w-0 items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition ${(tab === "discover" ? result.kind : kind) === item.key ? "border-accent bg-accent/10 text-accent shadow-sm" : "border-line bg-surface text-muted hover:border-accent/50 hover:text-text"}`}
             >
               <span aria-hidden>
                 {item.key === "all" ? <SectionsIcon className="h-4 w-4" /> : item.key === "movie" ? <FilmIcon className="h-4 w-4" /> : <SeriesIcon className="h-4 w-4" />}
@@ -570,33 +592,37 @@ export function MediaLibrary({
             <EmptyState title={d.media.configureOverseerr} />
           ) : (
             <>
-              <div className="grid gap-2 rounded-card border border-line bg-surface p-3 md:grid-cols-[minmax(14rem,1fr)_auto_auto_auto]">
+              <div className="grid gap-2 rounded-card border border-line bg-surface p-3 md:grid-cols-[minmax(20rem,1fr)_auto_auto]">
                 <form
-                  className="flex gap-2"
+                  className="flex flex-wrap gap-2 sm:flex-nowrap"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    runSearch();
+                    void runSearch(query.trim(), result.kind, mediaYear(year));
                   }}
                 >
                   <Input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={d.media.searchPlaceholder}
+                    className="min-w-0 flex-1"
                     maxLength={120}
                   />
-                  <Button type="submit" variant="primary" disabled={pending}>
-                    {d.common.search}
+                  <Input
+                    value={year}
+                    onChange={(event) =>
+                      setYear(event.target.value.replace(/\D/g, "").slice(0, 4))
+                    }
+                    aria-label={d.media.year}
+                    placeholder={d.media.year}
+                    pattern="[0-9]{4}"
+                    maxLength={4}
+                    inputMode="numeric"
+                    className="w-20 shrink-0"
+                  />
+                  <Button type="submit" variant="primary" disabled={searching || loadingMore}>
+                    {searching ? d.common.loading : d.common.search}
                   </Button>
                 </form>
-                <Input
-                  value={year}
-                  onChange={(event) =>
-                    setYear(event.target.value.replace(/\D/g, "").slice(0, 4))
-                  }
-                  placeholder={d.media.year}
-                  inputMode="numeric"
-                  className="w-24"
-                />
                 <Select
                   value={rating}
                   onChange={(event) => setRating(event.target.value)}
@@ -609,10 +635,12 @@ export function MediaLibrary({
                   <option value="8">8+</option>
                 </Select>
                 <Select
+                  aria-label={d.media.sortPage}
+                  title={d.media.sortPage}
                   value={sort}
                   onChange={(event) => setSort(event.target.value)}
                 >
-                  <option value="popularity">{d.media.popular}</option>
+                  <option value="default">{result.query ? d.media.relevance : d.media.popular}</option>
                   <option value="rating">{d.media.rating}</option>
                   <option value="year">{d.media.year}</option>
                   <option value="title">A–Z</option>
@@ -652,16 +680,17 @@ export function MediaLibrary({
                     />
                   ))}
                 </div>
-              ) : (
-                <EmptyState title={!discoverLoaded ? d.common.loading : result.unavailable ? d.media.discoveryUnavailable : d.media.noResults} />
+              ) : !discoveryError && (
+                <EmptyState title={searching || !discoverLoaded ? d.common.loading : result.unavailable ? d.media.discoveryUnavailable : d.media.noResults} />
               )}
+              {discoveryError && <p role="status" className="text-center text-sm text-muted">{discoveryError}</p>}
               {result.page < result.pages && (
                 <div className="text-center">
                   <Button
-                    disabled={pending}
-                    onClick={() => runSearch(result.page + 1, true)}
+                    disabled={searching || loadingMore}
+                    onClick={() => void runSearch(result.query, result.kind, result.year, result.page + 1)}
                   >
-                    {d.media.loadMore}
+                    {loadingMore ? d.common.loading : d.media.loadMore}
                   </Button>
                 </div>
               )}

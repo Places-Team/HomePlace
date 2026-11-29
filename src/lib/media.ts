@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
+import { mediaYear, mediaYearPath } from "./mediaPagination";
 import { limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import {
@@ -642,6 +643,7 @@ export async function discoverMedia(
     kind?: "all" | MediaKind;
     category?: "all" | "anime";
     page?: number;
+    year?: number;
     locale?: MediaLocale;
   } = {},
 ): Promise<{
@@ -653,11 +655,22 @@ export async function discoverMedia(
 }> {
   const configured = !!(await overseerrConfig());
   if (!configured) return { configured: false, page: 1, pages: 1, items: [] };
-  const page = Math.max(1, Math.min(100, Number(options.page) || 1));
+  const page = Math.max(1, Math.min(100, Math.trunc(Number(options.page)) || 1));
   const query = options.query?.trim().slice(0, 120);
   const kind = options.kind ?? "all";
   const anime = options.category === "anime";
   const locale = options.locale === "ru" ? "ru" : "en";
+  const year = mediaYear(options.year);
+  if (year && !query) {
+    const types: MediaKind[] = kind === "all" ? ["movie", "tv"] : [kind];
+    const payloads = await Promise.all(types.map(type => overseerrGet(mediaYearPath(type, year, page, locale, anime))));
+    if (payloads.some(payload => !payload)) return { configured: true, unavailable: true, page, pages: page, items: [] };
+    const items = payloads.flatMap(payload => Array.isArray(payload?.results) ? payload.results : [])
+      .map(normalizeMedia)
+      .filter((item): item is MediaCard => !!item && item.year === year)
+      .sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+    return { configured: true, page, pages: Math.min(100, Math.max(...payloads.map(payload => Number(payload?.totalPages) || page))), items };
+  }
   if (anime && !query && kind === "all") {
     const [movies, series] = await Promise.all([
       overseerrGet(`/discover/movies?page=${page}&genre=16&language=ja`),
@@ -676,27 +689,34 @@ export async function discoverMedia(
     };
   }
   let path = `/discover/trending?page=${page}&language=${locale}`;
-  if (query) path = `/search?query=${encodeURIComponent(query)}&page=${page}&language=${locale}`;
-  else if (anime && kind === "movie") path = `/discover/movies?page=${page}&genre=16&language=ja`;
+  if (anime && kind === "movie") path = `/discover/movies?page=${page}&genre=16&language=ja`;
   else if (anime && kind === "tv") path = `/discover/tv?page=${page}&genre=16&language=ja`;
   else if (kind !== "all") path += `&mediaType=${kind}`;
-  let payload = await overseerrGet(path);
-  // Russian metadata frequently uses е in an alternate title where a user
-  // typed ё. Only retry an empty result, so normal search stays one request.
-  if (query && locale === "ru" && /ё/i.test(query) && !payload?.results?.length) {
-    payload = await overseerrGet(`/search?query=${encodeURIComponent(query.replaceAll("ё", "е").replaceAll("Ё", "Е"))}&page=${page}&language=ru`) ?? payload;
-  }
-  if (!payload) return { configured: true, unavailable: true, page, pages: page, items: [] };
-  const items = (Array.isArray(payload?.results) ? payload.results : [])
-    .map(normalizeMedia)
-    .filter((item): item is MediaCard => !!item)
-    .filter((item) => (kind === "all" || item.kind === kind) && (!anime || !query || item.isAnime));
-  return {
-    configured: true,
-    page: Number(payload?.page ?? page),
-    pages: Math.min(100, Number(payload?.totalPages ?? page)),
-    items,
+  const load = async (requestedPage: number) => {
+    const searchPath = query ? `/search?query=${encodeURIComponent(query)}&page=${requestedPage}&language=${locale}` : path;
+    let payload = await overseerrGet(searchPath);
+    // Use the alternate spelling only for an empty provider result.
+    if (query && locale === "ru" && /ё/i.test(query) && !payload?.results?.length) {
+      payload = await overseerrGet(`/search?query=${encodeURIComponent(query.replaceAll("ё", "е").replaceAll("Ё", "Е"))}&page=${requestedPage}&language=ru`) ?? payload;
+    }
+    if (!payload) return null;
+    const items = (Array.isArray(payload.results) ? payload.results : [])
+      .map(normalizeMedia)
+      .filter((item): item is MediaCard => !!item)
+      .filter((item) => (kind === "all" || item.kind === kind) && (!anime || !query || item.isAnime) && (!year || item.year === year));
+    return { items, pages: Math.min(100, Number(payload.totalPages ?? requestedPage)), page: Number(payload.page ?? requestedPage) };
   };
+  const first = await load(page);
+  if (!first) return { configured: true, unavailable: true, page, pages: page, items: [] };
+  if (!query || !year || first.items.length || first.pages <= page) return { configured: true, ...first };
+
+  // Seerr's title search has no release-year parameter. Look ahead when the
+  // first search page has no matching year and retain the last consumed page.
+  const end = Math.min(first.pages, page + 4);
+  const extra = await Promise.all(Array.from({ length: end - page }, (_, index) => load(page + index + 1)));
+  const firstFailure = extra.findIndex((result, index) => !result || result.page !== page + index + 1);
+  const scanned = firstFailure < 0 ? extra : extra.slice(0, firstFailure);
+  return { configured: true, page: page + scanned.length, pages: first.pages, items: scanned.flatMap(result => result?.items ?? []) };
 }
 
 export async function discoverMediaDetails(

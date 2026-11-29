@@ -151,6 +151,7 @@ export function MediaLibrary({
   const [sort, setSort] = useState("default");
   const [message, setMessage] = useState("");
   const [selected, setSelected] = useState<MediaCard | null>(null);
+  const [selectedFromRequest, setSelectedFromRequest] = useState(false);
   const [selectedDetails, setSelectedDetails] =
     useState<MediaDetailsData | null>(null);
   const [selectedProfiles, setSelectedProfiles] = useState<
@@ -407,9 +408,10 @@ export function MediaLibrary({
     });
   }
 
-  function openDiscoverDetails(item: MediaCard) {
+  function openMediaDetails(item: MediaCard, fromRequest = false) {
     const sequence = ++detailsSequence.current;
     setSelected(item);
+    setSelectedFromRequest(fromRequest);
     setSelectedDetails(null);
     setSelectedProfiles([]);
     setSelectedDetailsError("");
@@ -430,6 +432,20 @@ export function MediaLibrary({
         if (sequence === detailsSequence.current) setSelectedDetailsError(d.media.detailsUnavailable);
       }
     });
+  }
+
+  function openRequestDetails(request: MediaRequest) {
+    if (!request.tmdbId) return;
+    openMediaDetails({
+      id: request.tmdbId,
+      kind: request.kind,
+      title: request.title,
+      originalTitle: request.originalTitle,
+      year: request.year,
+      poster: request.poster,
+      overview: "",
+      status: request.status === "pending" ? "pending" : "requested",
+    }, true);
   }
 
   function openLibraryDetails(item: JellyfinLibraryItem) {
@@ -749,8 +765,8 @@ export function MediaLibrary({
                       item={item}
                       d={d}
                       disabled={pending || !canManage}
-                      onOpen={() => openDiscoverDetails(item)}
-                      onRequest={() => openDiscoverDetails(item)}
+                      onOpen={() => openMediaDetails(item)}
+                      onRequest={() => openMediaDetails(item)}
                     />
                   ))}
                 </div>
@@ -830,7 +846,21 @@ export function MediaLibrary({
                   <div className="h-16 w-11 rounded-md bg-raised" />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium">{item.title}</p>
+                  <div className="flex min-w-0 items-baseline gap-2">
+                    {item.tmdbId ? (
+                      <button
+                        type="button"
+                        className="min-w-0 truncate rounded-sm text-left font-medium underline decoration-line underline-offset-4 hover:text-accent focus-visible:outline focus-visible:outline-accent"
+                        aria-haspopup="dialog"
+                        onClick={() => openRequestDetails(item)}
+                      >
+                        {item.title}
+                      </button>
+                    ) : (
+                      <span className="truncate font-medium">{item.title}</span>
+                    )}
+                    {item.year && <span className="shrink-0 text-xs tabular-nums text-muted">{item.year}</span>}
+                  </div>
                   <p className="text-xs text-muted">
                     {item.requestedBy} ·{" "}
                     {item.createdAt
@@ -964,7 +994,7 @@ export function MediaLibrary({
               disabled={pending || !canManage || selectedDetailsError === "unauthorized"}
               requestError={requestError}
               onClose={() => setSelected(null)}
-              onRequest={options => sendRequest(selected, options)}
+              onRequest={selectedFromRequest ? undefined : options => sendRequest(selected, options)}
               onOpenDownloads={openDownloads}
             />
           </>
@@ -1099,7 +1129,7 @@ function MediaDetails({
   onClose: () => void;
   requestError: string;
   onOpenDownloads: () => void;
-  onRequest: (options: {
+  onRequest?: (options: {
     is4k: boolean;
     seasons?: number[];
     profileKey?: string;
@@ -1125,7 +1155,7 @@ function MediaDetails({
 
   return (
     <div className="space-y-5">
-      <div className="relative overflow-hidden rounded-2xl bg-raised">
+      <div className="relative min-h-36 overflow-hidden rounded-2xl bg-raised">
         {item.backdrop && (
           <img
             src={item.backdrop}
@@ -1158,7 +1188,7 @@ function MediaDetails({
       {item.studios.length > 0 && (
         <p className="text-xs text-faint">{item.studios.join(" · ")}</p>
       )}
-      {item.status === "missing" && (
+      {item.status === "missing" && onRequest && (
         <section className="rounded-2xl border border-accent/30 bg-accent/5 p-4">
           <div className="mb-3">
             <p className="font-semibold">{d.media.downloadSetup}</p>

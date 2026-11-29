@@ -22,3 +22,16 @@ test("confirms only a queue entry with the exact submission tag and a torrent ha
   assert.equal(queuedTorrentHash([{ hash, tags: `existing, ${tag}` }], tag), hash);
   assert.equal(queuedTorrentHash({ hash, tags: tag }, tag), undefined);
 });
+
+test("accepts pending and successful qBittorrent JSON responses", () => {
+  assert.equal(qbitAcceptedAdd(200, '{"added_torrent_ids":[],"failure_count":0,"pending_count":1,"success_count":0}'), true);
+  assert.equal(qbitAcceptedAdd(200, '{"failure_count":0,"pending_count":0,"success_count":1}'), true);
+});
+
+test("rejects failed, empty and malformed qBittorrent JSON results", () => {
+  assert.equal(qbitAcceptedAdd(200, '{"failure_count":1,"pending_count":0,"success_count":0}'), false);
+  assert.equal(qbitAcceptedAdd(200, '{"failure_count":0,"pending_count":0,"success_count":0}'), false);
+  assert.equal(qbitAcceptedAdd(200, '{"pending_count":"1"}'), false);
+  assert.equal(qbitAcceptedAdd(200, '{"pending_count":1'), false);
+  assert.equal(qbitAcceptedAdd(500, '{"pending_count":1}'), false);
+});

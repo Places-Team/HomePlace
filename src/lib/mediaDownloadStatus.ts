@@ -10,9 +10,17 @@ export function compareReleasePeers(a: Peers, b: Peers) {
 }
 
 export function qbitAcceptedAdd(status: number, body: string) {
-  const result = body.trim().toLowerCase();
-  // The Web API can return a successful HTTP status with "Fails." in the body.
-  return status >= 200 && status < 300 && (result === "ok." || result === "ok" || result === "");
+  if (status < 200 || status >= 300) return false;
+  const result = body.trim();
+  if (/^ok\.?$/i.test(result) || result === "") return true;
+  if (!result.startsWith("{")) return false;
+
+  try {
+    const { pending_count, success_count } = JSON.parse(result);
+    return [pending_count, success_count].some((count) => Number.isSafeInteger(count) && count > 0);
+  } catch {
+    return false;
+  }
 }
 
 export function queuedTorrentHash(rows: unknown, tag: string): string | undefined {

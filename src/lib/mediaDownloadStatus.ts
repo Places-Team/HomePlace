@@ -56,7 +56,12 @@ type MediaIdentity = {
   is4k?: boolean;
 };
 
-export type MediaDownloadLink = MediaIdentity & { hash: string };
+export type MediaDownloadLink = MediaIdentity & { hash?: string };
+
+export type ArrQueueProblem = {
+  severity: "warning" | "error";
+  message?: string;
+};
 
 type RequestMatch = MediaIdentity & {
   title: string;
@@ -74,6 +79,19 @@ export function isRequestDownload(request: MediaIdentity, link: MediaIdentity) {
     request.serverId !== undefined && request.serverId === link.serverId;
 }
 
+export function findRequestQueueProblem<T extends { download?: MediaDownloadLink; problem?: ArrQueueProblem }>(
+  request: MediaIdentity,
+  tasks: readonly T[],
+): T | undefined {
+  let warning: T | undefined;
+  for (const task of tasks) {
+    if (!task.problem || !task.download || !isRequestDownload(request, task.download)) continue;
+    if (task.problem.severity === "error") return task;
+    warning ??= task;
+  }
+  return warning;
+}
+
 const titleKey = (title: string) =>
   title.normalize("NFKC").toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
@@ -82,10 +100,14 @@ export function matchRequestDownload<T extends { name: string; hash: string }>(
   items: readonly T[],
   links: readonly MediaDownloadLink[],
 ): T | undefined {
-  const knownHashes = new Set(links.map((link) => link.hash.toLowerCase()));
-  const requestHashes = new Set(
-    links.filter((link) => isRequestDownload(request, link)).map((link) => link.hash.toLowerCase()),
-  );
+  const knownHashes = new Set<string>();
+  const requestHashes = new Set<string>();
+  for (const link of links) {
+    if (!link.hash) continue;
+    const hash = link.hash.toLowerCase();
+    knownHashes.add(hash);
+    if (isRequestDownload(request, link)) requestHashes.add(hash);
+  }
   const exact = items.filter((item) => requestHashes.has(item.hash.toLowerCase()));
   if (requestHashes.size || request.is4k) return exact.length === 1 ? exact[0] : undefined;
 

@@ -2,10 +2,10 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
-import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, seerrLibraryAvailability, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
-import { readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
+import { arrQueueMessage, arrQueueProblem, readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
 import {
   jellyfinAuthHeaders,
   jellyfinConfig,
@@ -101,6 +101,7 @@ export type MediaAutomationTask = {
     | "completed";
   detail: string;
   download?: MediaDownloadLink;
+  problem?: ArrQueueProblem;
   progress?: number;
   createdAt?: string;
 };
@@ -490,22 +491,12 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
             const left = Number(item.sizeleft ?? size);
             const progress =
               size > 0 ? Math.max(0, Math.min(100, ((size - left) / size) * 100)) : undefined;
-            const messages = (Array.isArray(item.statusMessages)
-              ? item.statusMessages
-              : []
-            ).flatMap((entry: Record<string, any>) =>
-              Array.isArray(entry.messages) ? entry.messages : [],
-            );
-            const detail = String(
-              item.errorMessage ??
-                messages[0] ??
-                item.episode?.title ??
-                item.title ??
-                "",
-            ).slice(0, 500);
+            const problem = arrQueueProblem(item, apiKey);
+            const detail = (problem ? problem.message : arrQueueMessage(item, apiKey)) ??
+              String(item.episode?.title ?? item.title ?? "").slice(0, 500);
             const rawState = `${item.status ?? ""} ${item.trackedDownloadState ?? ""} ${item.trackedDownloadStatus ?? ""}`;
             const state: MediaAutomationTask["state"] =
-              /error|failed|warning/i.test(rawState) || item.errorMessage
+              problem
                 ? "failed"
                 : /import/i.test(rawState)
                   ? "importing"
@@ -515,15 +506,15 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
             const tv = service === "sonarr";
             const resource = tv ? item.series : item.movie;
             const hash = String(item.downloadId ?? "").toLowerCase();
-            const download: MediaDownloadLink | undefined = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash) ? {
+            const download: MediaDownloadLink = {
               kind: tv ? "tv" : "movie",
-              hash,
+              hash: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash) ? hash : undefined,
               tmdbId: mediaServiceId(resource?.tmdbId),
               tvdbId: mediaServiceId(resource?.tvdbId),
               externalServiceId: mediaServiceId(tv ? item.seriesId ?? resource?.id : item.movieId ?? resource?.id),
               serverId: mediaServiceId(server.id, 0),
               is4k: typeof server.is4k === "boolean" ? server.is4k : undefined,
-            } : undefined;
+            };
             tasks.push({
               id: `${service}:${server.id}:queue:${item.id ?? item.downloadId ?? item.title}`,
               title: String(
@@ -538,6 +529,7 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
               state,
               detail,
               download,
+              problem,
               progress,
               createdAt: taskDate(item),
             });

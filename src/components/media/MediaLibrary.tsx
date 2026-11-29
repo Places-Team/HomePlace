@@ -25,7 +25,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
-import { isRequestDownload, matchRequestDownload, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
+import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
 import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
@@ -834,6 +834,8 @@ export function MediaLibrary({
                 {requests.map((item) => {
                   const availability = item.status === "approved" || item.status === "completed"
                     ? item.libraryAvailability : undefined;
+                  const queueIssue = item.status === "approved" && availability !== "available"
+                    ? findRequestQueueProblem(item, automationTasks) : undefined;
                   return (
               <div
                 key={item.id}
@@ -879,11 +881,19 @@ export function MediaLibrary({
                       status={item.status}
                       availability={availability}
                       download={item.status === "approved" ? matchRequestDownload(item, downloads, downloadLinks) : undefined}
+                      hasQueueIssue={!!queueIssue}
                       importing={item.status === "approved" && automationTasks.some(
                         (task) => task.state === "importing" && task.download && isRequestDownload(item, task.download),
                       )}
                       d={d}
                     />
+                  )}
+                  {queueIssue?.problem && (
+                    <p className={`mt-2 break-words text-xs ${queueIssue.problem.severity === "error" ? "text-danger" : "text-warn"}`}>
+                      <span className="font-medium">{queueIssue.server}</span>{" · "}
+                      {queueIssue.problem.message || (queueIssue.problem.severity === "error"
+                        ? d.media.requestQueueError : d.media.requestQueueWarning)}
+                    </p>
                   )}
                 </div>
                 <Badge
@@ -1782,12 +1792,14 @@ function RequestProgress({
   status,
   availability,
   importing,
+  hasQueueIssue,
   download,
   d,
 }: {
   status: string;
   availability?: RequestLibraryAvailability;
   importing?: boolean;
+  hasQueueIssue: boolean;
   download?: DownloadItem | null;
   d: MediaDictionary;
 }) {
@@ -1799,7 +1811,7 @@ function RequestProgress({
     ? 3 : stage === "downloading" ? 2 : status === "approved" ? 1 : 0;
   const note = stage === "importing" ? d.media.activityImporting
     : stage === "downloaded" ? d.media.requestFileDownloaded
-    : status === "approved" && stage === "unconfirmed" ? d.media.requestDownloadUnconfirmed
+    : status === "approved" && stage === "unconfirmed" && !hasQueueIssue ? d.media.requestDownloadUnconfirmed
     : null;
   const steps = [d.media.requested, d.media.approved, d.media.downloading];
   return (

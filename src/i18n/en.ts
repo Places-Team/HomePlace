@@ -199,6 +199,8 @@ export const en = {
     activitySearching: "Searching",
     activitySearched: "Search finished",
     requestDownloadUnconfirmed: "Download not confirmed",
+    requestQueueError: "Download or import error",
+    requestQueueWarning: "Download needs attention",
     requestFileDownloaded: "File downloaded",
     requestInLibrary: "In library",
     requestPartlyInLibrary: "Partially in library",

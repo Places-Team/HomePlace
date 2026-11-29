@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readMediaServiceHealth, readProwlarrIndexerPauses } from "../src/lib/mediaServiceHealth";
+import { arrQueueProblem, readMediaServiceHealth, readProwlarrIndexerPauses } from "../src/lib/mediaServiceHealth";
 
 const prowlarr = {
   service: "prowlarr" as const,
@@ -77,4 +77,13 @@ test("skips the indexer catalog when there are no cooldowns", async (t) => {
   const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json([]));
   assert.deepEqual(await readProwlarrIndexerPauses(prowlarr), []);
   assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("retains the actionable Arr queue message without exposing credentials", () => {
+  assert.deepEqual(arrQueueProblem({
+    trackedDownloadStatus: "warning",
+    statusMessages: [{ messages: ["", "Cannot import from http://host/download?apikey=sensitive"] }],
+  }, "fixture-key"), { severity: "warning", message: "Cannot import from http://host" });
+  assert.deepEqual(arrQueueProblem({ status: "failed" }, "fixture-key"), { severity: "error", message: undefined });
+  assert.equal(arrQueueProblem({ status: "completed", trackedDownloadStatus: "ok" }, "fixture-key"), undefined);
 });

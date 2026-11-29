@@ -1,4 +1,5 @@
 import { limitedJson } from "./outbound";
+import type { ArrQueueProblem } from "./mediaDownloadStatus";
 
 export type MediaServiceIssue = {
   key: string;
@@ -27,6 +28,32 @@ function diagnosticText(value: string, apiKey: string) {
     })
     .replaceAll(apiKey, "[redacted]")
     .trim();
+}
+
+type ArrQueueStatus = {
+  status?: unknown;
+  trackedDownloadState?: unknown;
+  trackedDownloadStatus?: unknown;
+  errorMessage?: unknown;
+  statusMessages?: unknown;
+};
+
+export function arrQueueMessage(row: ArrQueueStatus, apiKey: string): string | undefined {
+  const direct = typeof row.errorMessage === "string" ? row.errorMessage.trim() : "";
+  const groups = Array.isArray(row.statusMessages) ? row.statusMessages : [];
+  const message = direct || groups
+    .flatMap((group) => Array.isArray(group?.messages) ? group.messages : [])
+    .find((value): value is string => typeof value === "string" && !!value.trim());
+  return message ? diagnosticText(message, apiKey).slice(0, 500) : undefined;
+}
+
+export function arrQueueProblem(row: ArrQueueStatus, apiKey: string): ArrQueueProblem | undefined {
+  const serial = `${row.status ?? ""} ${row.trackedDownloadState ?? ""} ${row.trackedDownloadStatus ?? ""}`;
+  const direct = typeof row.errorMessage === "string" ? row.errorMessage.trim() : "";
+  const severity = direct || /error|failed/i.test(serial) ? "error"
+    : /warning/i.test(serial) ? "warning" : undefined;
+  if (!severity) return;
+  return { severity, message: arrQueueMessage(row, apiKey) };
 }
 
 export async function readMediaServiceHealth(target: HealthTarget): Promise<MediaServiceIssue[]> {

@@ -195,6 +195,8 @@ export const ru: Dictionary = {
     activitySearching: "Поиск",
     activitySearched: "Поиск завершён",
     requestDownloadUnconfirmed: "Загрузка не подтверждена",
+    requestQueueError: "Ошибка загрузки или импорта",
+    requestQueueWarning: "Загрузка требует внимания",
     requestFileDownloaded: "Файл скачан",
     requestInLibrary: "В медиатеке",
     requestPartlyInLibrary: "Частично в медиатеке",

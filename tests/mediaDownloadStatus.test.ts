@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, matchRequestDownload, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -110,4 +110,15 @@ test("a completed download waits for library confirmation", () => {
   assert.equal(mediaRequestStage({ importing: true }), "importing");
   assert.equal(mediaRequestStage({ availability: "available", progress: 100 }), "available");
   assert.equal(mediaRequestStage({ availability: "partial" }), "partial");
+});
+
+test("ties an import warning or download error to the matching request", () => {
+  const request = { kind: "movie" as const, tmdbId: 11, serverId: 0, title: "Fixture" };
+  const unrelated = { download: { kind: "movie" as const, tmdbId: 12 }, problem: { severity: "error" as const } };
+  const warning = { download: { kind: "movie" as const, tmdbId: 11, serverId: 0 }, problem: { severity: "warning" as const } };
+  const failure = { download: { kind: "movie" as const, tmdbId: 11, serverId: 0, hash: "a" }, problem: { severity: "error" as const } };
+  assert.equal(findRequestQueueProblem(request, [unrelated]), undefined);
+  assert.equal(findRequestQueueProblem(request, [unrelated, warning]), warning);
+  assert.equal(findRequestQueueProblem(request, [warning, unrelated, failure]), failure);
+  assert.equal(matchRequestDownload(request, [], [warning.download]), undefined);
 });

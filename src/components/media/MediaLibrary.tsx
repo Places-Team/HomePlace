@@ -25,7 +25,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
-import { matchRequestDownload, releasePeerCount } from "@/lib/mediaDownloadStatus";
+import { isRequestDownload, matchRequestDownload, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
 import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
@@ -831,7 +831,10 @@ export function MediaLibrary({
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted">
                   {d.media.overseerrRequests}
                 </p>
-                {requests.map((item) => (
+                {requests.map((item) => {
+                  const availability = item.status === "approved" || item.status === "completed"
+                    ? item.libraryAvailability : undefined;
+                  return (
               <div
                 key={item.id}
                 className="flex items-center gap-3 rounded-card border border-line bg-surface p-3"
@@ -874,21 +877,27 @@ export function MediaLibrary({
                   ) : (
                     <RequestProgress
                       status={item.status}
+                      availability={availability}
                       download={item.status === "approved" ? matchRequestDownload(item, downloads, downloadLinks) : undefined}
+                      importing={item.status === "approved" && automationTasks.some(
+                        (task) => task.state === "importing" && task.download && isRequestDownload(item, task.download),
+                      )}
                       d={d}
                     />
                   )}
                 </div>
                 <Badge
                   tone={
-                    item.status === "approved"
+                    availability === "available" || item.status === "approved"
                       ? "ok"
                       : item.status === "pending"
                         ? "warn"
                         : item.status === "failed" ? "danger" : "neutral"
                   }
                 >
-                  {item.status === "pending" ? d.media.pending
+                  {availability === "available" ? d.media.requestInLibrary
+                    : availability === "partial" ? d.media.requestPartlyInLibrary
+                    : item.status === "pending" ? d.media.pending
                     : item.status === "approved" ? d.media.approved
                     : item.status === "declined" ? d.media.declined
                     : item.status === "failed" ? d.media.activityFailed
@@ -915,7 +924,8 @@ export function MediaLibrary({
                   </Button>
                 )}
               </div>
-                ))}
+                  );
+                })}
               </section>
             )}
             {automationTasks.length > 0 && (
@@ -1770,18 +1780,27 @@ function LibraryDetails({
 
 function RequestProgress({
   status,
+  availability,
+  importing,
   download,
   d,
 }: {
   status: string;
+  availability?: RequestLibraryAvailability;
+  importing?: boolean;
   download?: DownloadItem | null;
   d: MediaDictionary;
 }) {
   const percent = download
     ? Math.max(0, Math.min(100, download.progress))
     : 0;
-  const complete = !!download && percent >= 99.95;
-  const current = complete || status === "completed" ? 3 : download ? 2 : status === "approved" ? 1 : 0;
+  const stage = mediaRequestStage({ availability, progress: download ? percent : undefined, importing });
+  const current = stage === "available" || stage === "downloaded" || stage === "importing" || status === "completed"
+    ? 3 : stage === "downloading" ? 2 : status === "approved" ? 1 : 0;
+  const note = stage === "importing" ? d.media.activityImporting
+    : stage === "downloaded" ? d.media.requestFileDownloaded
+    : status === "approved" && stage === "unconfirmed" ? d.media.requestDownloadUnconfirmed
+    : null;
   const steps = [d.media.requested, d.media.approved, d.media.downloading];
   return (
     <div className="mt-2 max-w-xl">
@@ -1809,15 +1828,13 @@ function RequestProgress({
           </div>
         ))}
       </div>
-      {status === "approved" && !download && (
-        <p className="mt-2 text-xs text-muted">{d.media.requestDownloadUnconfirmed}</p>
-      )}
-      {download && (
+      {note && <p className="mt-2 text-xs text-muted">{note}</p>}
+      {download && stage !== "available" && (
         <div className="mt-2 rounded-control border border-line bg-raised/60 px-2.5 py-2">
           <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px] text-muted">
             <span className="truncate">{download.name}</span>
             <span className="shrink-0 font-mono tabular-nums text-text">
-              {percent.toFixed(percent >= 10 ? 0 : 1)}%
+              {percent >= 10 ? Math.floor(percent) : percent.toFixed(1)}%
             </span>
           </div>
           <Meter value={percent} tone="ok" />

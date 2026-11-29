@@ -64,7 +64,7 @@ type RequestMatch = MediaIdentity & {
   year?: number;
 };
 
-function sameMedia(request: MediaIdentity, link: MediaIdentity) {
+export function isRequestDownload(request: MediaIdentity, link: MediaIdentity) {
   if (request.kind !== link.kind) return false;
   if (request.is4k !== undefined && link.is4k !== undefined && request.is4k !== link.is4k) return false;
   if (request.serverId !== undefined && link.serverId !== undefined && request.serverId !== link.serverId) return false;
@@ -84,7 +84,7 @@ export function matchRequestDownload<T extends { name: string; hash: string }>(
 ): T | undefined {
   const knownHashes = new Set(links.map((link) => link.hash.toLowerCase()));
   const requestHashes = new Set(
-    links.filter((link) => sameMedia(request, link)).map((link) => link.hash.toLowerCase()),
+    links.filter((link) => isRequestDownload(request, link)).map((link) => link.hash.toLowerCase()),
   );
   const exact = items.filter((item) => requestHashes.has(item.hash.toLowerCase()));
   if (requestHashes.size || request.is4k) return exact.length === 1 ? exact[0] : undefined;
@@ -105,4 +105,31 @@ export function matchRequestDownload<T extends { name: string; hash: string }>(
     return false;
   });
   return fallback.length === 1 ? fallback[0] : undefined;
+}
+
+export type RequestLibraryAvailability = "available" | "partial";
+
+export function seerrLibraryAvailability(
+  media: { status?: unknown; status4k?: unknown },
+  is4k: boolean,
+): RequestLibraryAvailability | undefined {
+  const status = is4k ? media.status4k : media.status;
+  if (status === 5 || status === "5") return "available";
+  if (status === 4 || status === "4") return "partial";
+}
+
+export function mediaRequestStage({
+  availability,
+  progress,
+  importing,
+}: {
+  availability?: RequestLibraryAvailability;
+  progress?: number;
+  importing?: boolean;
+}) {
+  if (availability === "available") return "available";
+  if (progress !== undefined && Number.isFinite(progress) && progress < 100) return "downloading";
+  if (importing) return "importing";
+  if (progress !== undefined && Number.isFinite(progress) && progress >= 100) return "downloaded";
+  return availability ?? "unconfirmed";
 }

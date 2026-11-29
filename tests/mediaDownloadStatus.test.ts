@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, matchRequestDownload, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, matchRequestDownload, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -94,4 +94,20 @@ test("keeps 4K progress on the matching Arr instance", () => {
     { kind: "tv", tvdbId: 123, serverId: 0, is4k: true, hash: "b" },
   ]), ultraHd);
   assert.equal(matchRequestDownload(request, [standard], []), undefined);
+});
+
+test("Seerr reports partial and full availability separately for standard and 4K releases", () => {
+  assert.equal(seerrLibraryAvailability({ status: 5, status4k: 4 }, false), "available");
+  assert.equal(seerrLibraryAvailability({ status: 5, status4k: 4 }, true), "partial");
+  assert.equal(seerrLibraryAvailability({ status: 5, status4k: 3 }, true), undefined);
+  assert.equal(seerrLibraryAvailability({ status: 5 }, true), undefined);
+});
+
+test("a completed download waits for library confirmation", () => {
+  assert.equal(mediaRequestStage({ progress: 99.96 }), "downloading");
+  assert.equal(mediaRequestStage({ progress: 100 }), "downloaded");
+  assert.equal(mediaRequestStage({ progress: 100, importing: true }), "importing");
+  assert.equal(mediaRequestStage({ importing: true }), "importing");
+  assert.equal(mediaRequestStage({ availability: "available", progress: 100 }), "available");
+  assert.equal(mediaRequestStage({ availability: "partial" }), "partial");
 });

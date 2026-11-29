@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
-import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, type MediaDownloadLink } from "./mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, seerrLibraryAvailability, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import { readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
@@ -78,6 +78,7 @@ export type MediaRequest = {
   is4k?: boolean;
   kind: MediaKind;
   status: string;
+  libraryAvailability?: RequestLibraryAvailability;
   requestedBy: string;
   createdAt: string;
   poster?: string;
@@ -837,6 +838,7 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
       externalServiceId,
       serverId,
       is4k,
+      libraryAvailability: seerrLibraryAvailability(media, is4k),
       kind,
       status:
         ["pending", "approved", "declined", "failed", "completed"][

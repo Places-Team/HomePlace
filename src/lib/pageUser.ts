@@ -12,8 +12,8 @@ import { needsSetup } from "./auth";
  * a fresh installation. This redirects instead, which is both correct and
  * quiet.
  */
-export async function pageUser() {
+export async function pageUser(loginPath = "/login") {
   const user = await currentUser();
-  if (!user) redirect((await needsSetup()) ? "/setup" : "/login");
+  if (!user) redirect((await needsSetup()) ? "/setup" : loginPath);
   return user;
 }

@@ -1,6 +1,9 @@
+import { Suspense } from "react";
+import { AppShell } from "@/components/AppShell";
+import MediaLoading from "./MediaLoading";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
-import { readMediaRequestView } from "@/lib/mediaPagination";
+import { mediaRequestsLoginHref, readMediaRequestView } from "@/lib/mediaPagination";
 import {
   discoverMedia,
   jellyfinLibrary,
@@ -30,10 +33,25 @@ function within<T>(
 }
 
 export default async function MediaPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string | string[]; filter?: string | string[] }> }) {
-  const user = await pageUser();
-  const d = dict(user.locale);
   const { tab: requestedTab, q, filter } = await searchParams;
+  const requestView = readMediaRequestView(q, filter);
   const initialTab = requestedTab === "requests" || requestedTab === "downloads" || requestedTab === "history" || requestedTab === "library" || requestedTab === "health" ? requestedTab : "discover";
+  const user = await pageUser(initialTab === "requests" ? mediaRequestsLoginHref(requestView) : "/login?next=media");
+  return (
+    <AppShell user={user}>
+      <Suspense fallback={<MediaLoading />}>
+        <MediaContent user={user} initialTab={initialTab} requestView={requestView} />
+      </Suspense>
+    </AppShell>
+  );
+}
+
+async function MediaContent({ user, initialTab, requestView }: {
+  user: Awaited<ReturnType<typeof pageUser>>;
+  initialTab: React.ComponentProps<typeof MediaLibrary>["initialTab"];
+  requestView: ReturnType<typeof readMediaRequestView>;
+}) {
+  const d = dict(user.locale);
   const services = await servicesForDisplay();
   const [
     discover,
@@ -85,7 +103,7 @@ export default async function MediaPage({ searchParams }: { searchParams: Promis
       requests={requests?.requests ?? []}
       initialRequestOffset={requests?.nextOffset ?? null}
       initialRequestTotal={requests?.total ?? null}
-      initialRequestView={readMediaRequestView(q, filter)}
+      initialRequestView={requestView}
       downloads={downloads}
       initialHistory={history}
       jellyfinProfiles={profiles}

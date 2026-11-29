@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, mediaRequestsHref, readMediaRequestView, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, mediaRequestsHref, mediaRequestsLoginHref, mediaLoginReturnPath, readMediaRequestView, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
 
 test("appending a media page preserves earlier batches and removes duplicate titles by type and ID", () => {
   const movie = { kind: "movie", id: 1, title: "First", rating: 5 };
@@ -52,4 +52,15 @@ test("request view links preserve localized searches and recognized filters", ()
   assert.deepEqual(readMediaRequestView(["first", "second"], "unsupported"), { query: "", filter: "all" });
   assert.equal(readMediaRequestView("x".repeat(121), "all").query.length, 120);
   assert.equal(mediaRequestsHref({ query: "   ", filter: "all" }), "/media?tab=requests");
+});
+
+test("media login returns only to the known local request view", () => {
+  const view = readMediaRequestView("Балерина & 2025", "library");
+  const login = new URL(mediaRequestsLoginHref(view), "https://homeplace.example");
+  assert.equal(login.pathname, "/login");
+  const params = login.searchParams;
+  assert.equal(mediaLoginReturnPath(params.get("next"), params.get("tab"), params.get("q"), params.get("filter")), mediaRequestsHref(view));
+  assert.equal(mediaLoginReturnPath("media", "//outside.example", "query", "library"), "/media");
+  assert.equal(mediaLoginReturnPath("https://outside.example", "requests", "query", "library"), undefined);
+  assert.equal(mediaLoginReturnPath("media", "requests", "//outside.example", "https://outside.example"), "/media?tab=requests&q=%2F%2Foutside.example");
 });

@@ -4,14 +4,16 @@ import { currentUser } from "@/lib/session";
 import { settings } from "@/lib/config";
 import { dict, lookup } from "@/i18n";
 import { incidentReviewPath, validIncidentId } from "@/lib/incidents/reviewPath";
+import { mediaLoginReturnPath, readMediaRequestView } from "@/lib/mediaPagination";
 import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; incident?: string; next?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; incident?: string; next?: string; tab?: string; q?: string; filter?: string }> }) {
   const query = await searchParams;
   if (await needsSetup()) redirect("/setup");
-  if (await currentUser()) redirect(incidentReviewPath(query.incident) ?? (query.next === "media" ? "/media" : "/"));
+  const mediaReturn = mediaLoginReturnPath(query.next, query.tab, query.q, query.filter);
+  if (await currentUser()) redirect(incidentReviewPath(query.incident) ?? mediaReturn ?? "/");
 
   const d = dict(settings.defaultLocale());
 
@@ -22,7 +24,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <h1 className="text-2xl font-semibold tracking-tight">{d.auth.signIn}</h1>
       </div>
 
-      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} returnToMedia={query.next === "media"} />
+      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} returnToMedia={!!mediaReturn} requestView={mediaReturn && query.tab === "requests" ? readMediaRequestView(query.q, query.filter) : undefined} />
     </main>
   );
 }

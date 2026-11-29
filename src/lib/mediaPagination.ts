@@ -70,9 +70,24 @@ export function readMediaRequestView(query: unknown, filter: unknown): RequestVi
   };
 }
 
-export function mediaRequestsHref({ query, filter }: RequestView): string {
+function mediaRequestViewParams({ query, filter }: RequestView) {
   const params = new URLSearchParams({ tab: "requests" });
   if (query.trim()) params.set("q", query);
   if (filter !== "all") params.set("filter", filter);
-  return `/media?${params}`;
+  return params;
+}
+
+export function mediaRequestsHref(view: RequestView): string {
+  return `/media?${mediaRequestViewParams(view)}`;
+}
+
+export function mediaRequestsLoginHref(view: RequestView): string {
+  const params = mediaRequestViewParams(view);
+  params.set("next", "media");
+  return `/login?${params}`;
+}
+
+export function mediaLoginReturnPath(next: unknown, tab: unknown, query: unknown, filter: unknown) {
+  if (next !== "media") return;
+  return tab === "requests" ? mediaRequestsHref(readMediaRequestView(query, filter)) : "/media";
 }

@@ -10,6 +10,7 @@ const UPTIME_KEY = "monitor.containerUptime";
 const MAX_POLL_GAP_MS = 150_000;
 const LOOP_WINDOW_MS = 5 * 60_000;
 const LOOP_THRESHOLD = 3;
+const RESTART_ALERT_COOLDOWN_MS = 15 * 60_000;
 export const DOCKER_LOOP_KIND = "docker.restart-loop";
 export const DOCKER_LOOP_OBSERVATION = "docker.restart-loop-observation";
 const copyLabel = z.string().min(1).max(100).regex(/^[\p{L}\p{N} ._()+-]+$/u);
@@ -124,13 +125,24 @@ export async function recordDockerPoll(containers: readonly Snapshot[], now = ne
           sourceId: scope.sourceId, resourceId: scope.resourceId, eventId, kind: "docker.observation", observedAt: now, ingestedAt: now, facts,
         } });
         if (restart) {
+          // Persist each observation even when a standalone alert is already queued
+          // or was recently sent for the same service on this host.
+          const recentAlert = loopActive || loopStarted ? null : await tx.infrastructureIncident.findFirst({
+            where: {
+              ...scope,
+              kind: "docker.restart",
+              startedAt: { gt: new Date(uptime.at - RESTART_ALERT_COOLDOWN_MS), lt: now },
+              transitions: { some: { kind: "restart", deliveryState: { in: ["pending", "delivering", "delivered"] } } },
+            },
+            select: { id: true },
+          });
           const incident = await tx.infrastructureIncident.create({ data: {
             ...scope, kind: "docker.restart", openingEventId: eventId, startedAt: now, lastObservedAt: now,
             recoveredAt: now, occurrences: 1, severity: "info", impact: "unknown",
           } });
           await tx.incidentTransition.create({ data: {
             incidentId: incident.id, eventId, kind: "restart", observedAt: now,
-            deliveryState: loopActive || loopStarted ? "suppressed" : "pending",
+            deliveryState: loopActive || loopStarted || recentAlert ? "suppressed" : "pending",
           } });
         } else {
           await updateSampleProblem(tx, { scope, state: problem ? "problem" : "ok", eventId, observedAt: now,

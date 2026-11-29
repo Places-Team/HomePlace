@@ -532,6 +532,33 @@ test("Docker API loss is separate from container evidence and ignores the dashbo
   assert.equal((await readIncident(container.id))?.recoveredAt, null);
 });
 
+test("Docker keeps replacement history and limits standalone restart alerts per host and container", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const at = (minute: number) => new Date(Date.UTC(2026, 10, 29, 14, minute));
+  const app = { id: "initial", name: "replacement-fixture", hostKey: "server", hostLabel: "Server", state: "running", status: "Up 12 seconds", health: "healthy" };
+  const otherHost = { ...app, hostKey: "backup", hostLabel: "Backup" };
+  await recordDockerPoll([app, otherHost], at(0));
+  await recordDockerPoll([{ ...app, id: "one" }], at(1));
+  await recordDockerPoll([{ ...app, id: "two" }, { ...otherHost, id: "one" }], at(3));
+  await recordDockerPoll([{ ...app, id: "three" }], at(6));
+  await recordDockerPoll([{ ...app, id: "four" }], at(16));
+
+  const resourceId = (hostKey: string) => `container:${createHash("sha256").update(JSON.stringify([hostKey, app.name])).digest("hex").slice(0, 24)}`;
+  const transitions = async (hostKey: string) => prisma.incidentTransition.findMany({
+    where: { incident: { sourceId: DOCKER_SOURCE, resourceId: resourceId(hostKey) } },
+    orderBy: { observedAt: "asc" },
+    select: { kind: true, deliveryState: true },
+  });
+  assert.deepEqual(await transitions(app.hostKey), [
+    { kind: "restart", deliveryState: "pending" },
+    { kind: "restart", deliveryState: "suppressed" },
+    { kind: "restart", deliveryState: "suppressed" },
+    { kind: "restart", deliveryState: "pending" },
+  ]);
+  assert.deepEqual(await transitions(otherHost.hostKey), [{ kind: "restart", deliveryState: "pending" }]);
+  assert.equal((await listIncidents({ sourceId: DOCKER_SOURCE, resourceId: resourceId(app.hostKey) })).length, 4);
+});
+
 test("Docker opens one incident for repeated same-container restarts and waits for stable runtime", async (t) => {
   t.after(() => prisma.$disconnect());
   const start = Date.parse("2026-11-29T15:00:00Z");

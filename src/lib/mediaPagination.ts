@@ -49,3 +49,11 @@ export function refreshRequestHead<T extends RequestRow>(current: readonly T[], 
     return date < boundary || ((date === boundary || !Number.isFinite(date + boundary)) && row.id < last.id);
   }));
 }
+
+export function mediaRequestPageInfo(offset: number, count: number, reportedTotal: unknown) {
+  const end = offset + count;
+  const total = typeof reportedTotal === "number" && Number.isSafeInteger(reportedTotal) &&
+    reportedTotal >= 0 && (count === 0 || reportedTotal >= end) ? reportedTotal : null;
+  const hasMore = count > 0 && (total === null ? count === 50 : end < total);
+  return { total, nextOffset: hasMore ? end : null };
+}

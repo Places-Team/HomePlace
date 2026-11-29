@@ -83,6 +83,7 @@ export default async function MediaPage({ searchParams }: { searchParams: Promis
       library={library}
       requests={requests?.requests ?? []}
       initialRequestOffset={requests?.nextOffset ?? null}
+      initialRequestTotal={requests?.total ?? null}
       downloads={downloads}
       initialHistory={history}
       jellyfinProfiles={profiles}

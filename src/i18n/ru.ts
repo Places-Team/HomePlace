@@ -204,6 +204,8 @@ export const ru: Dictionary = {
     requestFilterActive: "В работе",
     requestSearch: "Поиск по запросам",
     requestSearchPlaceholder: "Название или год",
+    noLoadedRequestMatches: "В загруженных запросах совпадений нет",
+    requestArchiveCount: "Загружено {loaded} из {total}",
     requestPartlyInLibrary: "Частично в медиатеке",
     activityQueued: "В очереди",
     activityImporting: "Импорт",

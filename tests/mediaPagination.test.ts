@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendMediaPage, appendRequestPage, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
 
 test("appending a media page preserves earlier batches and removes duplicate titles by type and ID", () => {
   const movie = { kind: "movie", id: 1, title: "First", rating: 5 };
@@ -31,4 +31,12 @@ test("refreshes the newest requests and preserves loaded archive rows", () => {
   assert.deepEqual(refreshRequestHead(current, [{ id: 5, createdAt: "2026-11-29" }, current[1]], true)
     .map(row => row.id), [5, 3, 2, 1]);
   assert.deepEqual(refreshRequestHead(current, [], false), []);
+});
+
+test("uses a trustworthy Seerr total and handles integrations that omit it", () => {
+  assert.deepEqual(mediaRequestPageInfo(0, 50, 51), { total: 51, nextOffset: 50 });
+  assert.deepEqual(mediaRequestPageInfo(40, 11, 51), { total: 51, nextOffset: null });
+  assert.deepEqual(mediaRequestPageInfo(0, 50, undefined), { total: null, nextOffset: 50 });
+  assert.deepEqual(mediaRequestPageInfo(0, 12, -1), { total: null, nextOffset: null });
+  assert.deepEqual(mediaRequestPageInfo(90, 0, 82), { total: 82, nextOffset: null });
 });

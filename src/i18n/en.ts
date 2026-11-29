@@ -208,6 +208,8 @@ export const en = {
     requestFilterActive: "In progress",
     requestSearch: "Search requests",
     requestSearchPlaceholder: "Title or year",
+    noLoadedRequestMatches: "No matches in loaded requests",
+    requestArchiveCount: "Loaded {loaded} of {total}",
     requestPartlyInLibrary: "Partially in library",
     activityQueued: "Queued",
     activityImporting: "Importing",

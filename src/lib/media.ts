@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { seerrJellyfinItemId } from "./jellyfinLinks";
-import { mediaYear, mediaYearPath } from "./mediaPagination";
+import { mediaRequestPageInfo, mediaYear, mediaYearPath } from "./mediaPagination";
 import { createRequestMetadataCache } from "./mediaRequestMetadata";
 import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
@@ -769,17 +769,15 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
 export async function listMediaRequestPage(offset = 0): Promise<{
   requests: MediaRequest[];
   nextOffset: number | null;
+  total: number | null;
 } | null> {
   const config = await overseerrConfig();
-  if (!config) return { requests: [], nextOffset: null };
+  if (!config) return { requests: [], nextOffset: null, total: 0 };
   const payload = await overseerrGet(`/request?take=50&skip=${offset}&sort=added`, config);
   if (!Array.isArray(payload?.results)) return null;
   const results: Record<string, any>[] = payload.results;
-  const end = offset + results.length;
-  const total = payload.pageInfo?.results;
-  const hasMore = results.length > 0 &&
-    (Number.isSafeInteger(total) ? end < total : results.length === 50);
-  if (!results.length) return { requests: [], nextOffset: null };
+  const pageInfo = mediaRequestPageInfo(offset, results.length, payload.pageInfo?.results);
+  if (!results.length) return { requests: [], ...pageInfo };
 
   const origin = createHash("sha256")
     .update(JSON.stringify([config.url, config.apiKey]))
@@ -890,7 +888,7 @@ export async function listMediaRequestPage(offset = 0): Promise<{
       poster,
     };
   }));
-  return { requests, nextOffset: hasMore ? end : null };
+  return { requests, ...pageInfo };
 }
 
 export async function createMediaRequest(input: {

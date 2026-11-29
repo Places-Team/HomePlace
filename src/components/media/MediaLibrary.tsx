@@ -101,6 +101,7 @@ export function MediaLibrary({
   library,
   requests: initialRequests,
   initialRequestOffset,
+  initialRequestTotal,
   downloads: initialDownloads,
   initialHistory,
   jellyfinProfiles,
@@ -116,6 +117,7 @@ export function MediaLibrary({
   library: { configured: boolean; items: JellyfinLibraryItem[] };
   requests: MediaRequest[];
   initialRequestOffset: number | null;
+  initialRequestTotal: number | null;
   downloads: { configured: boolean; items: DownloadItem[]; unavailable?: boolean };
   initialHistory: WatchEntryView[];
   jellyfinProfiles: JellyfinProfile[];
@@ -171,6 +173,7 @@ export function MediaLibrary({
   const [libraryDetailsError, setLibraryDetailsError] = useState("");
   const [requests, setRequests] = useState(initialRequests);
   const [requestOffset, setRequestOffset] = useState(initialRequestOffset);
+  const [requestTotal, setRequestTotal] = useState(initialRequestTotal);
   const [requestPageLoading, setRequestPageLoading] = useState(false);
   const [requestPageError, setRequestPageError] = useState(false);
   const requestArchiveLoaded = useRef(false);
@@ -261,10 +264,13 @@ export function MediaLibrary({
       const revision = requestRevision.current;
       const response = await fetch("/api/link/media/requests?offset=0", { cache: "no-store", signal });
       if (!response.ok) return;
-      const { requests, nextOffset } = await response.json();
+      const { requests, nextOffset, total } = await response.json();
       if (signal.aborted || revision !== requestRevision.current) return;
-      setRequests((current) => refreshRequestHead(current, requests, requestArchiveLoaded.current));
-      if (!requestArchiveLoaded.current) setRequestOffset(nextOffset ?? null);
+      if (nextOffset === null) requestArchiveLoaded.current = false;
+      const keepArchive = requestArchiveLoaded.current;
+      setRequests((current) => refreshRequestHead(current, requests, keepArchive));
+      setRequestTotal(total ?? null);
+      if (!keepArchive) setRequestOffset(nextOffset ?? null);
     };
 
     const refresh = async () => {
@@ -308,10 +314,11 @@ export function MediaLibrary({
       const offset = Math.max(0, requestOffset - 10);
       const response = await fetch(`/api/link/media/requests?offset=${offset}`, { cache: "no-store" });
       if (!response.ok) throw new Error("Requests unavailable");
-      const { requests, nextOffset } = await response.json();
+      const { requests, nextOffset, total } = await response.json();
       if (revision !== requestRevision.current) return;
       requestArchiveLoaded.current = true;
       setRequests((current) => appendRequestPage(current, requests));
+      setRequestTotal(total ?? null);
       setRequestOffset(nextOffset > requestOffset ? nextOffset : null);
     } catch {
       setRequestPageError(true);
@@ -904,7 +911,9 @@ export function MediaLibrary({
                       </button>
                     ))}
                 </div>
-                {visibleRequests.length === 0 && <EmptyState title={d.media.noResults} />}
+                {visibleRequests.length === 0 && (
+                  <EmptyState title={requestOffset === null ? d.media.noResults : d.media.noLoadedRequestMatches} />
+                )}
                 {visibleRequests.map(({ item, availability, queueIssue }) => (
               <div
                 key={item.id}
@@ -1016,9 +1025,18 @@ export function MediaLibrary({
                 ))}
                 {requestPageError && <p role="alert" className="text-sm text-danger">{d.media.loadMoreFailed}</p>}
                 {requestOffset !== null && (
-                  <Button variant="ghost" disabled={requestPageLoading} onClick={() => void loadOlderRequests()}>
-                    {requestPageLoading ? d.common.loading : d.media.loadMore}
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Button variant="ghost" disabled={requestPageLoading} onClick={() => void loadOlderRequests()}>
+                      {requestPageLoading ? d.common.loading : d.media.loadMore}
+                    </Button>
+                    {requestTotal !== null && requestTotal > requests.length && (
+                      <span className="text-xs tabular-nums text-muted">
+                        {d.media.requestArchiveCount
+                          .replace("{loaded}", requests.length.toLocaleString(d.lang))
+                          .replace("{total}", requestTotal.toLocaleString(d.lang))}
+                      </span>
+                    )}
+                  </div>
                 )}
               </section>
             )}

@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   if (!page && rawOffset !== null) {
     return NextResponse.json({ error: "media requests unavailable" }, { status: 502 });
   }
-  return NextResponse.json(page ?? { requests: [], nextOffset: null }, {
+  return NextResponse.json(page ?? { requests: [], nextOffset: null, total: null }, {
     headers: { "cache-control": "private, no-store" },
   });
 }

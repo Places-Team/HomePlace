@@ -29,3 +29,22 @@ test("a fresh negative reboot flag is distinct from unknown", () => {
   const reading = readHostMaintenance([{ ...update, metric: { ...update.metric, reboot_required: "0" } }], now);
   assert.equal(reading.rebootRequired, false);
 });
+
+test("reports the cached update count only while the APT index and collector are fresh", () => {
+  const sample = (name: string, value: number, job = "node") => ({
+    metric: { __name__: name, instance: "debian:9100", job }, value,
+  });
+  const collector = { ...update, metric: { ...update.metric, instance: "debian:9100", job: "node" } };
+  const checked = sample("homeplace_linux_apt_index_timestamp_seconds", now - 60_000);
+  const count = sample("homeplace_linux_pending_package_upgrades", 94);
+  assert.equal(readHostMaintenance([collector, checked, count], now).pendingUpgrades, 94);
+  assert.equal(readHostMaintenance([collector, checked, { ...count, value: 0 }], now).pendingUpgrades, 0);
+  for (const rows of [
+    [collector, { ...checked, value: now - 86_401 }, count],
+    [collector, checked, sample(count.metric.__name__, 94, "other")],
+    [collector, count],
+    [checked, count],
+  ]) {
+    assert.equal(readHostMaintenance(rows, now).pendingUpgrades, undefined);
+  }
+});

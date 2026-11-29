@@ -622,6 +622,7 @@ export const ru: Dictionary = {
     noRebootFlag: "Флага перезагрузки нет",
     runningKernel: "Запущенное ядро",
     installedKernel: "Установленное ядро",
+    pendingPackageUpgrades: "Доступные обновления пакетов",
     rebootStatus: "Статус перезагрузки",
     title: "Мониторинг",
     host: "Хост",

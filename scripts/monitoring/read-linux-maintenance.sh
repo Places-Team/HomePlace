@@ -19,3 +19,16 @@ case "$release" in *[!a-zA-Z0-9_.+-]*) release= ;; esac
 printf '# TYPE homeplace_linux_maintenance_timestamp_seconds gauge\n'
 printf 'homeplace_linux_maintenance_timestamp_seconds{reboot_required="%s",installed_release="%s"} %s\n' \
   "$reboot" "$release" "$(date +%s)"
+
+# The success stamp is stronger evidence than the mtimes of individual lists.
+if stamp=$(stat -c %Y /var/lib/apt/periodic/update-success-stamp 2>/dev/null); then
+  now=$(date +%s)
+  if [ "$stamp" -le "$now" ] && [ "$((now - stamp))" -le 86400 ] &&
+     upgrades=$(LC_ALL=C timeout 10s apt list --upgradable 2>/dev/null); then
+    count=$(printf '%s\n' "$upgrades" | awk '/\[upgradable from:/ { count++ } END { print count + 0 }')
+    printf '# TYPE homeplace_linux_apt_index_timestamp_seconds gauge\n'
+    printf 'homeplace_linux_apt_index_timestamp_seconds %s\n' "$stamp"
+    printf '# TYPE homeplace_linux_pending_package_upgrades gauge\n'
+    printf 'homeplace_linux_pending_package_upgrades %s\n' "$count"
+  fi
+fi

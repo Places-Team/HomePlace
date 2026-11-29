@@ -184,7 +184,7 @@ With monitoring enabled, HomePlace reads the queues of directly configured Sonar
 
 The timeline records a return to downloading or importing separately from a confirmed import. A missing row or unavailable queue leaves the outcome unconfirmed. The incident then shows its last observation. This collector covers download and import states from Sonarr and Radarr. Search results, indexer availability and Jellyfin indexing require separate observations.
 
-## Linux reboot status and kernel version
+## Linux maintenance
 
 The Monitoring host view reads the running release from `node_uname_info`.
 On Debian and Ubuntu, `sh scripts/monitoring/read-linux-maintenance.sh` prints
@@ -196,4 +196,10 @@ an old file.
 
 The reboot indicator reflects `/run/reboot-required`. The installed release
 comes from the package-managed `vmlinuz` symlink when present. It does not
-predict the bootloader selection or list pending package upgrades.
+predict the bootloader selection.
+
+The same reader counts entries in the local APT upgradable list. It runs
+without refreshing indexes or installing packages. HomePlace shows the count
+only when `/var/lib/apt/periodic/update-success-stamp` records a successful
+index update in the past 24 hours and the collector snapshot is fresh.
+Installations without that stamp show no update count.

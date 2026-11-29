@@ -620,6 +620,7 @@ export const en = {
     noRebootFlag: "No reboot flag",
     runningKernel: "Running kernel",
     installedKernel: "Installed kernel",
+    pendingPackageUpgrades: "Available package updates",
     rebootStatus: "Reboot status",
     title: "Monitoring",
     host: "Host",

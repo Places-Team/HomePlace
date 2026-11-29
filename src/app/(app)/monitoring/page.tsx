@@ -21,7 +21,7 @@ import { ContainerLoadChart } from "@/components/containers/ContainerLoadChart";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { bytes, percent, duration } from "@/lib/format";
 import { filesystemUsage } from "@/lib/filesystemUsage";
-import { LINUX_MAINTENANCE_METRIC, readHostMaintenance } from "@/lib/hostMaintenance";
+import { LINUX_APT_INDEX_METRIC, LINUX_MAINTENANCE_METRIC, LINUX_PENDING_UPGRADES_METRIC, readHostMaintenance } from "@/lib/hostMaintenance";
 
 export const dynamic = "force-dynamic";
 
@@ -314,7 +314,11 @@ async function HostView({ d, instance, range }: { d: ReturnType<typeof dict>; in
     queryOne(Q.load15(instance)),
     queryOne(Q.cpuCount(instance)),
     queryOne(Q.uptimeSeconds(instance)),
-    query(`(node_uname_info${hostSelector} and (time() - timestamp(node_uname_info${hostSelector}) < 300)) or ${LINUX_MAINTENANCE_METRIC}${hostSelector}`),
+    query([
+      `(node_uname_info${hostSelector} and (time() - timestamp(node_uname_info${hostSelector}) < 300))`,
+      ...[LINUX_MAINTENANCE_METRIC, LINUX_APT_INDEX_METRIC, LINUX_PENDING_UPGRADES_METRIC]
+        .map(metric => `${metric}${hostSelector}`),
+    ].join(" or ")),
   ]);
 
   const maintenance = readHostMaintenance(maintenanceSamples);
@@ -343,6 +347,12 @@ async function HostView({ d, instance, range }: { d: ReturnType<typeof dict>; in
           <div>
             <dt className="text-muted">{d.monitoring.installedKernel}</dt>
             <dd className="mt-1 font-mono">{maintenance.installedRelease ?? d.widgets.noData}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">{d.monitoring.pendingPackageUpgrades}</dt>
+            <dd className="mt-1 tabular-nums">
+              {maintenance.pendingUpgrades?.toLocaleString(d.lang) ?? d.widgets.noData}
+            </dd>
           </div>
           {maintenance.rebootRequired === undefined && (
             <div>

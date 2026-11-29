@@ -25,7 +25,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
-import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, mediaRequestGroup, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
+import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
 import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
@@ -168,6 +168,7 @@ export function MediaLibrary({
   );
   const [libraryDetailsError, setLibraryDetailsError] = useState("");
   const [requests, setRequests] = useState(initialRequests);
+  const [requestQuery, setRequestQuery] = useState("");
   const [requestFilter, setRequestFilter] = useState<"all" | "attention" | "active" | "library">("all");
   const [downloads, setDownloads] = useState(initialDownloads.items);
   const [downloadsUnavailable, setDownloadsUnavailable] = useState(!!initialDownloads.unavailable);
@@ -189,8 +190,11 @@ export function MediaLibrary({
       ? findRequestQueueProblem(item, automationTasks) : undefined;
     return { item, availability, queueIssue, group: mediaRequestGroup(item.status, availability, !!queueIssue) };
   }), [requests, automationTasks]);
-  const visibleRequests = requestFilter === "all" ? requestRows
-    : requestRows.filter((row) => row.group === requestFilter);
+  const matchingRequests = requestQuery.trim()
+    ? requestRows.filter(({ item }) => matchesMediaRequestQuery(item, requestQuery))
+    : requestRows;
+  const visibleRequests = requestFilter === "all" ? matchingRequests
+    : matchingRequests.filter((row) => row.group === requestFilter);
   const [refreshingIssues, setRefreshingIssues] = useState(false);
   const [showAllServiceIssues, setShowAllServiceIssues] = useState(false);
   const [preferLocal, setPreferLocal] = useState(false);
@@ -842,7 +846,17 @@ export function MediaLibrary({
                   <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
                     {d.media.overseerrRequests}
                   </h2>
-                  <div className="flex flex-wrap gap-1" role="group" aria-label={d.media.requests}>
+                  <Input
+                    type="search"
+                    value={requestQuery}
+                    onChange={(event) => setRequestQuery(event.target.value)}
+                    maxLength={120}
+                    placeholder={d.media.requestSearchPlaceholder}
+                    aria-label={d.media.requestSearch}
+                    className="w-full sm:w-64"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1" role="group" aria-label={d.media.requests}>
                     {([
                       ["all", d.media.all],
                       ["attention", d.media.requestFilterAttention],
@@ -856,10 +870,9 @@ export function MediaLibrary({
                         onClick={() => setRequestFilter(key)}
                         className={`rounded-control border px-2.5 py-1.5 text-xs font-medium focus-visible:outline focus-visible:outline-accent ${requestFilter === key ? "border-accent text-text" : "border-line text-muted hover:text-text"}`}
                       >
-                        {label} <span className="tabular-nums">{key === "all" ? requestRows.length : requestRows.filter((row) => row.group === key).length}</span>
+                        {label} <span className="tabular-nums">{key === "all" ? matchingRequests.length : matchingRequests.filter((row) => row.group === key).length}</span>
                       </button>
                     ))}
-                  </div>
                 </div>
                 {visibleRequests.length === 0 && <EmptyState title={d.media.noResults} />}
                 {visibleRequests.map(({ item, availability, queueIssue }) => (

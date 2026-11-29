@@ -202,6 +202,8 @@ export const ru: Dictionary = {
     openJellyfin: "Открыть в Jellyfin",
     requestFilterAttention: "Требуют внимания",
     requestFilterActive: "В работе",
+    requestSearch: "Поиск по запросам",
+    requestSearchPlaceholder: "Название или год",
     requestPartlyInLibrary: "Частично в медиатеке",
     activityQueued: "В очереди",
     activityImporting: "Импорт",

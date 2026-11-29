@@ -206,6 +206,8 @@ export const en = {
     openJellyfin: "Open in Jellyfin",
     requestFilterAttention: "Needs attention",
     requestFilterActive: "In progress",
+    requestSearch: "Search requests",
+    requestSearchPlaceholder: "Title or year",
     requestPartlyInLibrary: "Partially in library",
     activityQueued: "Queued",
     activityImporting: "Importing",

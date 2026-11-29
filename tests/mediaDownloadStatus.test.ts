@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -142,4 +142,12 @@ test("keeps the indexer download link and accepts a standalone magnet", () => {
   assert.equal(releaseDownloadUrl({ downloadUrl: magnet }), magnet);
   assert.equal(releaseDownloadUrl({ link: "javascript:alert(1)", magnetUrl: "magnet:?dn=missing-hash" }), undefined);
   assert.equal(releaseDownloadUrl({ downloadUrl: "file:///tmp/fixture" }), undefined);
+});
+
+test("searches request titles, original titles and release years together", () => {
+  const request = { title: "Ёлки", originalTitle: "Six Degrees of Celebration", year: 2010 };
+  assert.equal(matchesMediaRequestQuery(request, "елки 2010"), true);
+  assert.equal(matchesMediaRequestQuery(request, "celebration 2010"), true);
+  assert.equal(matchesMediaRequestQuery(request, "ёлки 2011"), false);
+  assert.equal(matchesMediaRequestQuery(request, "   "), true);
 });

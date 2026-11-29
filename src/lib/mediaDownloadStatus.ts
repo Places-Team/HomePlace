@@ -95,6 +95,16 @@ export function findRequestQueueProblem<T extends { download?: MediaDownloadLink
 const titleKey = (title: string) =>
   title.normalize("NFKC").toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+export function matchesMediaRequestQuery(
+  request: Pick<RequestMatch, "title" | "originalTitle" | "year">,
+  query: string,
+) {
+  const terms = titleKey(query).split(" ").filter(Boolean);
+  const labels = [titleKey(request.title), titleKey(request.originalTitle ?? "")];
+  return terms.every((term) => labels.some((label) => label.includes(term)) ||
+    term === String(request.year ?? ""));
+}
+
 export function matchRequestDownload<T extends { name: string; hash: string }>(
   request: RequestMatch,
   items: readonly T[],

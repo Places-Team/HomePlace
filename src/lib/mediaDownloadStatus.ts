@@ -31,3 +31,18 @@ export function queuedTorrentHash(rows: unknown, tag: string): string | undefine
     return row.hash;
   }
 }
+
+export function arrSearchState(status: string) {
+  switch (status.toLowerCase()) {
+    case "queued":
+    case "started":
+    case "running":
+      return "searching";
+    case "completed":
+      return "searched";
+    case "failed":
+    case "aborted":
+    case "cancelled":
+      return "failed";
+  }
+}

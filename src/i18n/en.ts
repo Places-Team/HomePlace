@@ -196,6 +196,8 @@ export const en = {
     automationActivity: "Sonarr and Radarr activity",
     activityTracked: "Tracked",
     activitySearching: "Searching",
+    activitySearched: "Search finished",
+    requestDownloadUnconfirmed: "Download not confirmed",
     activityQueued: "Queued",
     activityImporting: "Importing",
     activityFailed: "Failed",

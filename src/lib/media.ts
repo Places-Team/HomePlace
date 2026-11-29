@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
-import { compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "./mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import {
@@ -82,6 +82,7 @@ export type MediaAutomationTask = {
   state:
     | "tracked"
     | "searching"
+    | "searched"
     | "queued"
     | "downloading"
     | "importing"
@@ -574,11 +575,10 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
             if (!searchCommand.test(name)) continue;
             const createdAt = taskDate(command);
             const age = createdAt ? now - Date.parse(createdAt) : Infinity;
-            const rawStatus = String(command.status ?? "").toLowerCase();
-            const active = /queued|started|running/.test(rawStatus);
-            const failed = /failed|aborted/.test(rawStatus);
-            if (!active && !failed && age > 30 * 60_000) continue;
-            if (failed && age > 24 * 60 * 60_000) continue;
+            const state = arrSearchState(String(command.status ?? ""));
+            if (!state) continue;
+            if (state === "searched" && age > 30 * 60_000) continue;
+            if (state === "failed" && age > 24 * 60 * 60_000) continue;
             const body = command.body ?? command;
             const ids = [
               body.seriesId,
@@ -596,10 +596,10 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
               kind: service === "sonarr" ? "tv" : "movie",
               service,
               server: serverName,
-              state: failed ? "failed" : active ? "searching" : "completed",
+              state,
               detail: String(
                 command.message ??
-                  (active ? `${serverName} is searching for releases` : name),
+                  (state === "searching" ? `${serverName} is searching for releases` : name),
               ).slice(0, 500),
               createdAt,
             });

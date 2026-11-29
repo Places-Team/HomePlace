@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -34,4 +34,12 @@ test("rejects failed, empty and malformed qBittorrent JSON results", () => {
   assert.equal(qbitAcceptedAdd(200, '{"pending_count":"1"}'), false);
   assert.equal(qbitAcceptedAdd(200, '{"pending_count":1'), false);
   assert.equal(qbitAcceptedAdd(500, '{"pending_count":1}'), false);
+});
+
+test("a completed Arr search is distinct from a completed download", () => {
+  assert.equal(arrSearchState("started"), "searching");
+  assert.equal(arrSearchState("completed"), "searched");
+  assert.equal(arrSearchState("failed"), "failed");
+  assert.equal(arrSearchState("aborted"), "failed");
+  assert.equal(arrSearchState("unknown"), undefined);
 });

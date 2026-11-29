@@ -1748,6 +1748,9 @@ function RequestProgress({
           </div>
         ))}
       </div>
+      {status === "approved" && !download && (
+        <p className="mt-2 text-xs text-muted">{d.media.requestDownloadUnconfirmed}</p>
+      )}
       {download && (
         <div className="mt-2 rounded-control border border-line bg-raised/60 px-2.5 py-2">
           <div className="mb-1.5 flex items-center justify-between gap-3 text-[11px] text-muted">
@@ -1777,6 +1780,7 @@ function AutomationTaskRow({
   const stateLabels: Record<MediaAutomationTask["state"], string> = {
     tracked: d.media.activityTracked,
     searching: d.media.activitySearching,
+    searched: d.media.activitySearched,
     queued: d.media.activityQueued,
     downloading: d.media.downloading,
     importing: d.media.activityImporting,

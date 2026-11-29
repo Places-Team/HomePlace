@@ -192,6 +192,8 @@ export const ru: Dictionary = {
     automationActivity: "Активность Sonarr и Radarr",
     activityTracked: "Добавлено",
     activitySearching: "Поиск",
+    activitySearched: "Поиск завершён",
+    requestDownloadUnconfirmed: "Загрузка не подтверждена",
     activityQueued: "В очереди",
     activityImporting: "Импорт",
     activityFailed: "Ошибка",

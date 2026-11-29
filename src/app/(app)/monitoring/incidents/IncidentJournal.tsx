@@ -20,7 +20,7 @@ import { mediaIncidentLabels, MEDIA_QUEUE_SOURCE, MEDIA_QUEUE_STALE_MS } from "@
 import { listSmartReadings } from "@/lib/incidents/smartHistory";
 import { maintenanceWindow } from "@/lib/incidents/notificationPolicy";
 import { bytes, percent } from "@/lib/format";
-import { incidentCategories, incidentReviewStatuses, type incidentFilters } from "@/lib/incidents/filters";
+import { incidentCategories, incidentReviewStatuses, type incidentFilters, type IncidentCursor } from "@/lib/incidents/filters";
 import { incidentCopy, incidentTimeFormat, incidentTitle, mountStateLabel } from "./copy";
 import { BackupEvidence, BackupState } from "./BackupEvidence";
 import { verdictText } from "./SmartReading";
@@ -36,15 +36,29 @@ function ReadingGroup({ id, title, children }: { id: string; title: string; chil
   );
 }
 
-export async function IncidentJournal({ locale, filters }: { locale: string; filters: ReturnType<typeof incidentFilters> }) {
+const HISTORY_PAGE_SIZE = 50;
+
+export async function IncidentJournal({ locale, filters, before }: {
+  locale: string;
+  filters: ReturnType<typeof incidentFilters>;
+  before?: IncidentCursor;
+}) {
   const d = incidentCopy(locale);
   const time = incidentTimeFormat(locale);
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   const now = new Date();
-  const [active, recovered, coverage, filesystems, availability, backups, smart, pbs, pools] = await Promise.all([
-    listIncidents({ ...filters, state: "active" }), listIncidents({ ...filters, state: "recovered", limit: 50 }), journalCoverage(now), listFilesystemReadings(now),
+  const [active, history, coverage, filesystems, availability, backups, smart, pbs, pools] = await Promise.all([
+    listIncidents({ ...filters, state: "active" }), listIncidents({ ...filters, state: "recovered", before, limit: HISTORY_PAGE_SIZE + 1 }), journalCoverage(now), listFilesystemReadings(now),
     listAvailability(now), listBackupReadings(now), listSmartReadings(now), pbsConfig().catch(() => null), listThinPools(now),
   ]);
+  const recovered = history.slice(0, HISTORY_PAGE_SIZE);
+  const last = recovered.at(-1);
+  const historyParams = new URLSearchParams({ view: "incidents" });
+  if (filters.category) historyParams.set("category", filters.category);
+  if (filters.review) historyParams.set("review", filters.review);
+  const recentHistoryUrl = `/monitoring?${historyParams}#history`;
+  if (last) historyParams.set("before", `${last.lastObservedAt.getTime()}:${last.id}`);
+  const olderHistoryUrl = history.length > HISTORY_PAGE_SIZE ? `/monitoring?${historyParams}#history` : null;
   const labels = new Map([...availability, ...backups, ...smart].map(row => [`${row.sourceId}/${row.resourceId}`, row.reading.label]));
   for (const pool of pools) labels.set(`${THIN_POOL_SOURCE}/${pool.resourceId}`, pool.label);
   const incidents = [...active, ...recovered];
@@ -120,7 +134,7 @@ export async function IncidentJournal({ locale, filters }: { locale: string; fil
 
   return (
     <div className="space-y-5">
-      <AutoRefresh seconds={30} />
+      {!before && <AutoRefresh seconds={30} />}
       <nav aria-label={d.title} className="flex flex-wrap gap-x-4 border-b border-line">
         {[["active", d.active], ["risks", d.risks], ["history", d.history], ["readings", d.readings]].map(([id, title]) => (
           <a key={id} href={`#${id}`} className="inline-flex min-h-11 items-center text-sm text-accent hover:underline">{title}</a>
@@ -171,13 +185,19 @@ export async function IncidentJournal({ locale, filters }: { locale: string; fil
       </div>
       <div id="history" className="scroll-mt-24">
         <Card as="section">
-          <CardHeader title={d.history} />
-          {renderIncidents(recovered.slice(0, 5), filtered ? d.noIncidentMatches : d.noneRecovered)}
-          {recovered.length > 5 && (
+          <CardHeader title={before ? d.olderHistory : d.history} />
+          {renderIncidents(before ? recovered : recovered.slice(0, 5), before ? d.noOlderHistory : filtered ? d.noIncidentMatches : d.noneRecovered)}
+          {!before && recovered.length > 5 && (
             <details className="border-t border-line">
               <summary className="min-h-11 cursor-pointer px-4 py-3 text-sm text-accent">{d.moreHistory}</summary>
               {renderIncidents(recovered.slice(5), d.noneRecovered)}
             </details>
+          )}
+          {(before || olderHistoryUrl) && (
+            <nav aria-label={d.history} className="flex flex-wrap gap-x-5 border-t border-line px-4">
+              {before && <Link className="inline-flex min-h-11 items-center text-sm text-accent hover:underline" href={recentHistoryUrl}>{d.latestHistory}</Link>}
+              {olderHistoryUrl && <Link className="inline-flex min-h-11 items-center text-sm text-accent hover:underline" href={olderHistoryUrl}>{d.olderHistory}</Link>}
+            </nav>
           )}
         </Card>
       </div>

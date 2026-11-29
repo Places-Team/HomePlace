@@ -2,7 +2,7 @@ import { THIN_POOL_SAMPLE, thinPoolKinds } from "./thinPoolPolicy";
 import { DOCKER_LOOP_KIND, DOCKER_LOOP_OBSERVATION } from "./dockerJournal";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import type { IncidentCategory, IncidentReviewStatus } from "./filters";
+import type { IncidentCategory, IncidentCursor, IncidentReviewStatus } from "./filters";
 import { prisma } from "../db";
 import { isKernelPointIncident, isPointIncident, OOM_KINDS, observationSchema, projectDiskLinkIncidents, sourceBatchSchema, type Observation, type SourceBatch } from "./observations";
 import { monitoringSourceIds } from "./sourceAuth";
@@ -184,6 +184,7 @@ export type IncidentQuery = {
   state?: "active" | "recovered";
   category?: IncidentCategory;
   review?: IncidentReviewStatus;
+  before?: IncidentCursor;
 };
 
 const categoryConditions: Record<IncidentCategory, Prisma.InfrastructureIncidentWhereInput> = {
@@ -203,13 +204,19 @@ function summarize<T extends { kind: string; recoveredAt: Date | null; occurrenc
   return { ...incident, status };
 }
 
-export async function listIncidents({ sourceId, resourceId, limit = 100, state, category, review }: IncidentQuery = {}) {
+export async function listIncidents({ sourceId, resourceId, limit = 100, state, category, review, before }: IncidentQuery = {}) {
   const rows = await prisma.infrastructureIncident.findMany({
     where: {
       sourceId, resourceId,
       recoveredAt: state === "active" ? null : state === "recovered" ? { not: null } : undefined,
       seenAt: review === "unseen" ? null : review === "seen" ? { not: null } : undefined,
       ...(category ? categoryConditions[category] : {}),
+      AND: before ? [{
+        OR: [
+          { lastObservedAt: { lt: before.at } },
+          { lastObservedAt: before.at, id: { gt: before.id } },
+        ],
+      }] : undefined,
     },
     orderBy: [{ lastObservedAt: "desc" }, { id: "asc" }], take: Math.min(200, Math.max(1, limit)),
   });

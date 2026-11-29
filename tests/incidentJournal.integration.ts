@@ -63,6 +63,26 @@ test("incident filters apply before the limit and distinguish reviewed entries",
   assert.deepEqual(await result({ category: "hosts", review: "unseen", state: "active" }), []);
 });
 
+test("history pagination works across timestamp ties and retains its filters when newer incidents arrive", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const sourceId = "history-page-test";
+  const time = new Date("2026-11-29T15:00:00Z");
+  await prisma.monitorSource.create({ data: { id: sourceId } });
+  const row = (id: string, kind = "disk.link", lastObservedAt = time) => ({
+    id, sourceId, resourceId: id, openingEventId: id, kind, lastObservedAt,
+    startedAt: time, recoveredAt: lastObservedAt, occurrences: 1, severity: "warn", impact: "unknown",
+  });
+  await prisma.infrastructureIncident.createMany({ data: [
+    row("history-a"), row("history-b"), row("history-c"), row("history-docker", "docker.restart"),
+  ] });
+  const filters = { sourceId, category: "storage", review: "unseen", state: "recovered", limit: 2 } as const;
+  const first = await listIncidents(filters);
+  assert.deepEqual(first.map(incident => incident.id), ["history-a", "history-b"]);
+  await prisma.infrastructureIncident.create({ data: row("history-new", "disk.link", new Date(time.getTime() + 60_000)) });
+  const next = await listIncidents({ ...filters, before: { at: time, id: "history-b" } });
+  assert.deepEqual(next.map(incident => incident.id), ["history-c"]);
+});
+
 test("thin pool metadata remains open through missing data and recovers independently", async (t) => {
   t.after(() => prisma.$disconnect());
   const base = Date.parse("2026-11-29T17:00:00Z");

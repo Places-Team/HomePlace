@@ -26,7 +26,7 @@ import type {
   RawReleaseSearch,
 } from "@/lib/media";
 import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
-import { appendMediaPage, appendRequestPage, mediaRequestsHref, mediaYear, refreshRequestHead } from "@/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaLoginHref, mediaRequestsHref, mediaYear, refreshRequestHead } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
 import { Dialog } from "@/components/Dialog";
@@ -59,11 +59,15 @@ type MediaDictionary = Dictionary & {
   media: Dictionary["mediaCenter"] & Dictionary["media"];
 };
 
-function MediaActionError({ message, d }: { message: string; d: MediaDictionary }) {
+function MediaActionError({ message, d, loginHref }: {
+  message: string;
+  d: MediaDictionary;
+  loginHref: string;
+}) {
   return (
     <p role="alert" className="break-words text-sm text-danger">
       {message === "unauthorized" ? (
-        <a href="/login?next=media" className="underline">{d.media.signInAgain}</a>
+        <a href={loginHref} className="underline">{d.media.signInAgain}</a>
       ) : message === "qbitNotConfigured" ? (
         <a href="/settings?section=services" className="underline">{d.media.qbitNotConfigured}</a>
       ) : message}
@@ -217,6 +221,7 @@ export function MediaLibrary({
     "recent" | "title" | "year" | "progress"
   >("recent");
   const [pending, startTransition] = useTransition();
+  const loginHref = mediaLoginHref(tab, { query: requestQuery, filter: requestFilter });
 
   useEffect(() => {
     const detected = isHomeNetworkHost(window.location.hostname);
@@ -1119,7 +1124,7 @@ export function MediaLibrary({
       >
         {selected && (selectedDetails || selectedDetailsError ? (
           <>
-            {selectedDetailsError && <MediaActionError message={selectedDetailsError} d={d} />}
+            {selectedDetailsError && <MediaActionError message={selectedDetailsError} d={d} loginHref={loginHref} />}
             <MediaDetails
               key={`${selected.kind}:${selected.id}`}
               item={selectedDetails ?? { ...selected, genres: [], studios: [], seasons: [] }}
@@ -1127,6 +1132,7 @@ export function MediaLibrary({
               d={d}
               disabled={pending || !canManage || selectedDetailsError === "unauthorized"}
               requestError={requestError}
+              loginHref={loginHref}
               onClose={() => setSelected(null)}
               onRequest={selectedFromRequest ? undefined : options => sendRequest(selected, options)}
               onOpenDownloads={openDownloads}
@@ -1254,6 +1260,7 @@ function MediaDetails({
   onClose,
   onRequest,
   requestError,
+  loginHref,
   onOpenDownloads,
 }: {
   item: MediaDetailsData;
@@ -1262,6 +1269,7 @@ function MediaDetails({
   disabled: boolean;
   onClose: () => void;
   requestError: string;
+  loginHref: string;
   onOpenDownloads: () => void;
   onRequest?: (options: {
     is4k: boolean;
@@ -1394,7 +1402,7 @@ function MediaDetails({
           >
             {d.media.confirmRequest}
           </Button>
-          {requestError && <MediaActionError message={requestError} d={d} />}
+          {requestError && <MediaActionError message={requestError} d={d} loginHref={loginHref} />}
         </section>
       )}
       {item.status !== "missing" && (
@@ -1409,7 +1417,7 @@ function MediaDetails({
           <span className="ml-2 text-muted">{d.media.alreadyTracked}</span>
         </div>
       )}
-      <ReleaseSearchPanel item={item} d={d} disabled={disabled} onOpenDownloads={onOpenDownloads} />
+      <ReleaseSearchPanel item={item} d={d} disabled={disabled} onOpenDownloads={onOpenDownloads} loginHref={loginHref} />
       <div className="flex justify-end">
         <Button onClick={onClose}>{d.common.close}</Button>
       </div>
@@ -1422,11 +1430,13 @@ function ReleaseSearchPanel({
   d,
   disabled,
   onOpenDownloads,
+  loginHref,
 }: {
   item: MediaDetailsData;
   d: MediaDictionary;
   disabled: boolean;
   onOpenDownloads: () => void;
+  loginHref: string;
 }) {
   const [query, setQuery] = useState(item.title || item.originalTitle || "");
   const [season, setSeason] = useState(item.seasons[0]?.number ?? 1);
@@ -1642,7 +1652,7 @@ function ReleaseSearchPanel({
                   <Button size="sm" onClick={onOpenDownloads}>{d.media.openDownloads}</Button>
                 </div>
               )}
-              {sendError?.id === release.id && <MediaActionError message={sendError.message} d={d} />}
+              {sendError?.id === release.id && <MediaActionError message={sendError.message} d={d} loginHref={loginHref} />}
             </article>
           ))}
         </div>

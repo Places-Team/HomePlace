@@ -3,7 +3,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
 import { createRequestMetadataCache } from "./mediaRequestMetadata";
-import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import { arrQueueMessage, arrQueueProblem, readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
@@ -1354,7 +1354,7 @@ async function rawProwlarrSearch(
         return (Array.isArray(payload) ? payload : [])
           .map((raw): InternalRawRelease | null => {
             const title = String(raw.title ?? "").trim();
-            const downloadUrl = String(raw.downloadUrl ?? raw.link ?? "").trim();
+            const downloadUrl = releaseDownloadUrl(raw);
             if (!title || !downloadUrl) return null;
             const categories = (Array.isArray(raw.categories)
               ? raw.categories

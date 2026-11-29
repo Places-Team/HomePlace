@@ -165,3 +165,20 @@ export function mediaRequestGroup(
   if (availability) return "library";
   if (status === "approved" || status === "pending") return "active";
 }
+
+export function releaseDownloadUrl(release: { downloadUrl?: unknown; magnetUrl?: unknown; link?: unknown }) {
+  for (const candidate of [release.downloadUrl, release.magnetUrl, release.link]) {
+    if (typeof candidate !== "string" || /[\r\n]/.test(candidate)) continue;
+    try {
+      const url = new URL(candidate.trim());
+      if ((url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password) {
+        return url.href;
+      }
+      if (url.protocol === "magnet:" && url.searchParams.getAll("xt").some(
+        (value) => /^urn:(?:btih:(?:[a-f0-9]{40}|[a-z2-7]{32})|btmh:1220[a-f0-9]{64})$/i.test(value),
+      )) return url.href;
+    } catch {
+      // A release may offer another supported link.
+    }
+  }
+}

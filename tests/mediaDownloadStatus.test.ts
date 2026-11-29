@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -132,4 +132,14 @@ test("groups requests by attention, ongoing work, and confirmed availability", (
   assert.equal(mediaRequestGroup("pending", undefined, false), "active");
   assert.equal(mediaRequestGroup("declined", undefined, false), undefined);
   assert.equal(mediaRequestGroup("completed", undefined, false), undefined);
+});
+
+test("keeps the indexer download link and accepts a standalone magnet", () => {
+  const magnet = "magnet:?xt=urn:btih:" + "a".repeat(40);
+  const torrent = "https://indexer.example/download?guid=fixture";
+  assert.equal(releaseDownloadUrl({ downloadUrl: torrent, magnetUrl: magnet }), torrent);
+  assert.equal(releaseDownloadUrl({ downloadUrl: "", magnetUrl: magnet }), magnet);
+  assert.equal(releaseDownloadUrl({ downloadUrl: magnet }), magnet);
+  assert.equal(releaseDownloadUrl({ link: "javascript:alert(1)", magnetUrl: "magnet:?dn=missing-hash" }), undefined);
+  assert.equal(releaseDownloadUrl({ downloadUrl: "file:///tmp/fixture" }), undefined);
 });

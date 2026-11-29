@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { settings } from "../config";
 import { prisma } from "../db";
 import { notify } from "../notify";
-import { incidentTelegramMessage } from "./telegramMessage";
+import { incidentMessageDetails } from "./messageDetails";
 import { incidentDeliveryDecision, incidentMessage, nextDeliveryAttempt } from "./notificationPolicy";
 
 const DEFAULT_CHANNELS = ["push", "link", "telegram"] as const;
@@ -57,24 +57,24 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
       const severity = kind === "recovered" || kind === "restart" ? "info" : incident.severity === "error" ? "error" : "warn";
       const identity = JSON.stringify([incidentId, eventId, kind]);
       const link = `/monitoring/incidents/${encodeURIComponent(incidentId)}`;
-      // Only generic copy is persisted in the feed. The linked page enforces the current role.
+      const observation = await prisma.monitorObservation.findUnique({
+        where: { sourceId_eventId: { sourceId: incident.sourceId, eventId } },
+        select: { resourceId: true, kind: true, facts: true },
+      });
+      const evidence = observation?.resourceId === incident.resourceId ? observation : null;
       await prisma.$transaction(recipients.map(user => {
         const id = `incident-${createHash("sha256").update(JSON.stringify([identity, user.id])).digest("hex")}`;
-        const message = incidentMessage(kind, user.locale, incident.kind);
+        const base = incidentMessage(kind, user.locale, incident.kind);
+        const message = incidentMessageDetails(base, incident.kind, user.locale, evidence) ?? base;
         return prisma.event.upsert({ where: { id }, update: {}, create: {
           id, userId: user.id, type: "incident", severity, title: message.title, detail: message.body, actor: incidentId,
         } });
       }));
       const locale = settings.defaultLocale();
       const message = incidentMessage(kind, locale, incident.kind);
-      const observation = channels.includes("telegram") ? await prisma.monitorObservation.findUnique({
-        where: { sourceId_eventId: { sourceId: incident.sourceId, eventId } },
-        select: { resourceId: true, kind: true, facts: true },
-      }) : null;
       const result = await send({
         ...message,
-        telegramMessage: incidentTelegramMessage(message, incident.kind, locale,
-          observation?.resourceId === incident.resourceId ? observation : null),
+        telegramMessage: channels.includes("telegram") ? incidentMessageDetails(message, incident.kind, locale, evidence) : undefined,
         url: link, tag: `incident:${incidentId}`, type: docker ? "container" : "incident", severity, urgent: severity === "error",
         channels, recipientUserIds: recipients.map(user => user.id),
       });

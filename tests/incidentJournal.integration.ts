@@ -13,10 +13,11 @@ import { proxmoxAvailability } from "../src/lib/proxmox";
 import { savePbs } from "../src/lib/services";
 import { collectBackups } from "../src/lib/incidents/collectBackups";
 import { listBackupReadings } from "../src/lib/incidents/backups";
-import { incidentTelegramMessage } from "../src/lib/incidents/telegramMessage";
+import { incidentMessageDetails } from "../src/lib/incidents/messageDetails";
 import { dispatchIncidentTransitions } from "../src/lib/incidents/dispatch";
 import type { DeliveryResult, Notification } from "../src/lib/notify";
-import { notificationFeed } from "../src/lib/notifications";
+import { monitoringSummary } from "../src/lib/linkMobile";
+import { notificationFeed, unreadFor } from "../src/lib/notifications";
 import { readSmartHistory, SMART_SOURCE } from "../src/lib/incidents/smartHistory";
 import { readSmartCounters, stableDiskId } from "../src/lib/incidents/smartPolicy";
 import { collectSmartReadings } from "../src/lib/smart";
@@ -888,13 +889,13 @@ test("PBS collection preserves a coverage incident across permission loss and cl
 test("Telegram distinguishes Docker replacements and reports measured disk latency", () => {
   const generic = { title: "Restart detected", body: "Docker" };
   const docker = { label: "media-web", host: "Server", status: "replaced" };
-  assert.deepEqual(incidentTelegramMessage(generic, "docker.restart", "en", {
+  assert.deepEqual(incidentMessageDetails(generic, "docker.restart", "en", {
     kind: "docker.observation", facts: JSON.stringify(docker),
   }), { title: "Container replaced", body: "media-web · Server" });
-  assert.equal(incidentTelegramMessage(generic, "docker.restart", "en", {
+  assert.equal(incidentMessageDetails(generic, "docker.restart", "en", {
     kind: "docker.observation", facts: JSON.stringify({ ...docker, label: "https://host/?token=secret" }),
   }), undefined);
-  assert.deepEqual(incidentTelegramMessage({ title: "Incident opened", body: "Sustained disk read latency" },
+  assert.deepEqual(incidentMessageDetails({ title: "Incident opened", body: "Sustained disk read latency" },
     "disk.read-latency", "en", {
       kind: "disk.read-latency-sample",
       facts: JSON.stringify({ label: "Storage · sdc", minimum: 0.054, maximum: 0.067 }),
@@ -939,20 +940,32 @@ test("incident queue retries only failed channels and writes one authorized feed
   await dispatchIncidentTransitions(afterRetry, send);
   assert.deepEqual(sendCalls[1].channels, ["telegram"]);
   assert.equal(sendCalls[0].tag, sendCalls[1].tag);
-  const feed = await notificationFeed("incident-admin");
+  const feed = await notificationFeed("incident-admin", true);
   const events = feed.items.filter(item => item.type === "incident");
   assert.equal(events.length, 1);
   assert.equal(events[0].count, 1);
+  assert.match(events[0].detail ?? "", /Свободно 10\.0 GiB/);
   assert.equal(events[0].url, `/monitoring/incidents/${incident.id}`);
   assert.deepEqual((await notificationFeed("incident-admin", true)).items.find(item => item.id === events[0].id)?.incident, {
     id: incident.id, seen: false,
   });
-  assert.equal((await notificationFeed("incident-admin")).items.find(item => item.id === events[0].id)?.incident, undefined);
+  assert.equal((await notificationFeed("incident-admin")).items.find(item => item.id === events[0].id), undefined);
+  assert.equal(await unreadFor("incident-admin"), 0);
+  assert.equal(await unreadFor("incident-admin", true), 1);
   await prisma.infrastructureIncident.update({ where: { id: incident.id }, data: { seenAt: when } });
   assert.deepEqual((await notificationFeed("incident-admin", true)).items.find(item => item.id === events[0].id)?.incident, {
     id: incident.id, seen: true,
   });
   assert.equal((await notificationFeed("incident-viewer")).items.some(item => item.type === "incident"), false);
+
+  const mobileFeed = await monitoringSummary("incident-admin");
+  assert.match(mobileFeed.recent.find(row => row.id === events[0].id)?.detail ?? "", /Свободно 10\.0 GiB/);
+  await prisma.user.update({ where: { id: "incident-admin" }, data: { role: "viewer" } });
+  try {
+    assert.ok(!(await monitoringSummary("incident-admin")).recent.some(row => row.id === events[0].id));
+  } finally {
+    await prisma.user.update({ where: { id: "incident-admin" }, data: { role: "admin" } });
+  }
 
   const worsening = new Date(when.getTime() + 60_000);
   await collect(2, { ...sample, availableBytes: 1024 ** 3 }, worsening);
@@ -1020,7 +1033,7 @@ test("fresh OOMs notify once per source and kind within five minutes", async (t)
   assert.deepEqual(sent.map(item => item.urgent), [true, false]);
   assert.notEqual(sent[0].title, sent[1].title);
   assert.deepEqual(sent[0].channels, ["push", "link", "telegram"]);
-  const feed = await notificationFeed("oom-admin");
+  const feed = await notificationFeed("oom-admin", true);
   assert.ok(feed.items.some(item => item.url === sent[0].url));
   assert.ok(!(await notificationFeed("oom-viewer")).items.some(item => item.url === sent[0].url));
   assert.equal((await transitions())[0].deliveryState, "delivered");

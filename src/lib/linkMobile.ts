@@ -1,4 +1,6 @@
 import "server-only";
+import { canEdit } from "./auth";
+import { visibleEvents } from "./eventVisibility";
 import { prisma } from "./db";
 import { authenticateLinkDevice, linkDeviceHasPermission } from "./linkDevices";
 import { groupRecentEvents } from "./eventGroups";
@@ -32,12 +34,13 @@ export async function monitoringSummary(userId: string) {
       orderBy: { title: "asc" },
       take: 100,
     }),
-    prisma.event.findMany({
-      where: { OR: [{ userId: null }, { userId }] },
-      orderBy: { at: "desc" },
-      take: 32,
-      select: { id: true, type: true, severity: true, title: true, detail: true, itemId: true, actor: true, at: true },
-    }),
+    prisma.user.findFirst({ where: { id: userId, disabled: false }, select: { role: true } })
+      .then(user => user ? prisma.event.findMany({
+        where: visibleEvents(userId, canEdit(user)),
+        orderBy: { at: "desc" },
+        take: 32,
+        select: { id: true, type: true, severity: true, title: true, detail: true, itemId: true, actor: true, at: true },
+      }) : []),
     listContainers(),
   ]);
   const services = items.map((item) => ({

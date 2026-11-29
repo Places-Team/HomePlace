@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma, getSetting, setSetting } from "./db";
+import { visibleEvents } from "./eventVisibility";
 import { groupNotificationEvents } from "./notificationGrouping";
 
 /**
@@ -31,7 +32,7 @@ export type FeedItem = {
 /** The most recent events, and how many the user has not seen yet. */
 export async function notificationFeed(userId: string, canReviewIncidents = false): Promise<{ items: FeedItem[]; unread: number }> {
   const [rows, seen] = await Promise.all([
-    prisma.event.findMany({ where: { OR: [{ userId: null }, { userId }] }, orderBy: { at: "desc" }, take: FETCH_LIMIT }),
+    prisma.event.findMany({ where: visibleEvents(userId, canReviewIncidents), orderBy: { at: "desc" }, take: FETCH_LIMIT }),
     getSetting<number>(`${SEEN_PREFIX}${userId}`, 0),
   ]);
   const grouped = groupNotificationEvents(rows);
@@ -62,10 +63,10 @@ export async function notificationFeed(userId: string, canReviewIncidents = fals
 }
 
 /** Just the unread count — cheap enough to compute on every page render. */
-export async function unreadFor(userId: string): Promise<number> {
+export async function unreadFor(userId: string, canReviewIncidents = false): Promise<number> {
   const seen = await getSetting<number>(`${SEEN_PREFIX}${userId}`, 0);
   const rows = await prisma.event.findMany({
-    where: { at: { gt: new Date(seen) }, OR: [{ userId: null }, { userId }] },
+    where: { ...visibleEvents(userId, canReviewIncidents), at: { gt: new Date(seen) } },
     orderBy: { at: "desc" },
     take: FETCH_LIMIT,
   });

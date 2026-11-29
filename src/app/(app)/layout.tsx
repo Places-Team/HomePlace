@@ -31,7 +31,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const d = dict(user.locale);
   const [unread, update] = await Promise.all([
-    unreadFor(user.id),
+    unreadFor(user.id, atLeast(user.role, "admin")),
     atLeast(user.role, "admin") ? availableHomePlaceUpdate() : Promise.resolve(null),
   ]);
 

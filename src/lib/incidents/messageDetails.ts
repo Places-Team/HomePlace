@@ -9,7 +9,7 @@ type Message = { title: string; body: string };
 type Evidence = { kind: string; facts: string };
 
 // Use only validated fields from the observation that triggered this alert.
-export function incidentTelegramMessage(
+export function incidentMessageDetails(
   message: Message,
   incidentKind: string,
   locale: string,

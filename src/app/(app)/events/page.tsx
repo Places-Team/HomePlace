@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
+import { canEdit } from "@/lib/auth";
+import { visibleEvents } from "@/lib/eventVisibility";
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
 import { Card, EmptyState, Badge } from "@/components/ui";
@@ -37,11 +39,11 @@ export default async function EventsPage({
   // Fetch only one page, plus one row to decide whether Older is available.
   // A linked event is fetched separately so a notification remains useful even
   // after it has moved beyond the first page of the journal.
+  const visible = visibleEvents(user.id, canEdit(user));
   const [pageRows, linkedEvent] = await Promise.all([
     prisma.event.findMany({
       where: {
-        AND: [{ OR: [{ userId: null }, { userId: user.id }] }],
-        ...(type ? { type } : {}),
+        AND: [visible, ...(type ? [{ type }] : [])],
         ...(severity ? { severity } : {}),
         ...(q
           ? {
@@ -60,7 +62,7 @@ export default async function EventsPage({
       include: { item: { select: { title: true } } },
     }),
     query.event
-      ? prisma.event.findFirst({ where: { id: query.event, OR: [{ userId: null }, { userId: user.id }] }, include: { item: { select: { title: true } } } })
+      ? prisma.event.findFirst({ where: { ...visible, id: query.event }, include: { item: { select: { title: true } } } })
       : Promise.resolve(null),
   ]);
   const hasOlder = pageRows.length > PAGE_SIZE;

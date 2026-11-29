@@ -156,7 +156,7 @@ A restart loop warning opens after three restarts observed for the same containe
 
 ## Disk, mount, and service timelines
 
-Set `HOMEPLACE_INCIDENT_DEPENDENCIES` to a JSON array with up to 32 disk-to-mount mappings. Use the source and resource IDs from the kernel and guest collectors. To include a service, set `httpTargetId` to the ID of its existing HTTP monitor target.
+Set `HOMEPLACE_INCIDENT_DEPENDENCIES` to a JSON array with up to 32 disk-to-mount mappings. Use the source and resource IDs from the kernel and guest collectors. To include a service, set `httpTargetId` to the ID of its existing HTTP monitor target. Mount and HTTP incident timelines link back to the matching disk incident.
 
 ```json
 [

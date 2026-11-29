@@ -19,11 +19,68 @@ const select = {
 } as const;
 const orderBy = [{ startedAt: "asc" }, { id: "asc" }] as const;
 
-export async function relatedDiskIncidents(
-  disk: { kind: string; sourceId: string; resourceId: string; startedAt: Date },
-  configuration: string | undefined,
-) {
-  if (disk.kind !== "disk.link" || !configuration?.trim()) return [];
+type Dependency = z.infer<typeof links>[number];
+type IncidentIdentity = { id: string; kind: string; sourceId: string; resourceId: string; startedAt: Date };
+
+function matchesResource(left: z.infer<typeof sourceIdentity>, right: z.infer<typeof sourceIdentity>) {
+  return left.sourceId === right.sourceId && left.resourceId === right.resourceId;
+}
+
+async function downstreamIncidents(disk: IncidentIdentity, { mount, httpTargetId }: Dependency) {
+  const mountWindowEnd = new Date(disk.startedAt.getTime() + WINDOW_MS);
+  const mountIncident = await prisma.infrastructureIncident.findFirst({
+    where: { ...mount, kind: "filesystem.mount", startedAt: { gte: disk.startedAt, lte: mountWindowEnd } },
+    orderBy: [...orderBy], select,
+  });
+  if (!mountIncident) return [];
+  if (!httpTargetId) return [mountIncident];
+
+  const serviceWindowEnd = new Date(mountIncident.startedAt.getTime() + WINDOW_MS);
+  const before = mountIncident.recoveredAt && mountIncident.recoveredAt < serviceWindowEnd
+    ? mountIncident.recoveredAt : serviceWindowEnd;
+  const service = await prisma.infrastructureIncident.findFirst({
+    where: {
+      sourceId: HTTP_SOURCE, resourceId: httpTargetId, kind: "network.http",
+      startedAt: { gte: mountIncident.startedAt, lte: before },
+    },
+    orderBy: [...orderBy], select,
+  });
+  return service ? [mountIncident, service] : [mountIncident];
+}
+
+async function upstreamIncidents(incident: IncidentIdentity, dependencies: Dependency[]) {
+  const relevant = dependencies.filter(({ mount, httpTargetId }) => incident.kind === "filesystem.mount"
+    ? matchesResource(mount, incident)
+    : incident.sourceId === HTTP_SOURCE && httpTargetId === incident.resourceId);
+  if (!relevant.length) return [];
+
+  const lookback = incident.kind === "filesystem.mount" ? WINDOW_MS : 2 * WINDOW_MS;
+  const candidates = await prisma.infrastructureIncident.findMany({
+    where: {
+      kind: "disk.link",
+      OR: relevant.map(({ disk }) => disk),
+      startedAt: { gte: new Date(incident.startedAt.getTime() - lookback), lte: incident.startedAt },
+    },
+    orderBy: [{ startedAt: "desc" }, { id: "asc" }],
+    take: 32,
+    select,
+  });
+
+  // Use the same selection rules in both directions. A nearby disk event alone
+  // is insufficient to link an HTTP outage when no mount incident was observed.
+  const matches = await Promise.all(candidates.map(async disk => {
+    for (const dependency of relevant) {
+      if (!matchesResource(dependency.disk, disk)) continue;
+      const downstream = await downstreamIncidents(disk, dependency);
+      if (downstream.some(row => row.id === incident.id)) return disk;
+    }
+    return null;
+  }));
+  return matches.filter(row => row !== null);
+}
+
+export async function relatedDiskIncidents(incident: IncidentIdentity, configuration: string | undefined) {
+  if (!["disk.link", "filesystem.mount", "network.http"].includes(incident.kind) || !configuration?.trim()) return [];
   let decoded: unknown;
   try {
     decoded = JSON.parse(configuration);
@@ -33,31 +90,12 @@ export async function relatedDiskIncidents(
   const parsed = links.safeParse(decoded);
   if (!parsed.success) return [];
 
-  const dependencies = parsed.data.filter(({ disk: owner }) =>
-    owner.sourceId === disk.sourceId && owner.resourceId === disk.resourceId,
-  );
-  const mountWindowEnd = new Date(disk.startedAt.getTime() + WINDOW_MS);
-  const chains = await Promise.all(dependencies.map(async ({ mount, httpTargetId }) => {
-    const mountIncident = await prisma.infrastructureIncident.findFirst({
-      where: { ...mount, kind: "filesystem.mount", startedAt: { gte: disk.startedAt, lte: mountWindowEnd } },
-      orderBy: [...orderBy], select,
-    });
-    if (!mountIncident) return [];
-    if (!httpTargetId) return [mountIncident];
-
-    const serviceWindowEnd = new Date(mountIncident.startedAt.getTime() + WINDOW_MS);
-    const before = mountIncident.recoveredAt && mountIncident.recoveredAt < serviceWindowEnd
-      ? mountIncident.recoveredAt : serviceWindowEnd;
-    const service = await prisma.infrastructureIncident.findFirst({
-      where: {
-        sourceId: HTTP_SOURCE, resourceId: httpTargetId, kind: "network.http",
-        startedAt: { gte: mountIncident.startedAt, lte: before },
-      },
-      orderBy: [...orderBy], select,
-    });
-    return service ? [mountIncident, service] : [mountIncident];
-  }));
-  const distinct = [...new Map(chains.flat().map(row => [row.id, row])).values()];
+  const matches = incident.kind === "disk.link"
+    ? (await Promise.all(parsed.data
+      .filter(({ disk }) => matchesResource(disk, incident))
+      .map(dependency => downstreamIncidents(incident, dependency)))).flat()
+    : await upstreamIncidents(incident, parsed.data);
+  const distinct = [...new Map(matches.map(row => [row.id, row])).values()];
   if (!distinct.length) return [];
 
   const observations = await prisma.monitorObservation.findMany({
@@ -67,8 +105,8 @@ export async function relatedDiskIncidents(
   const facts = new Map(observations.map(row => [JSON.stringify([row.sourceId, row.eventId]), row.facts]));
   return distinct.sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime()).map(row => {
     const evidence = facts.get(JSON.stringify([row.sourceId, row.openingEventId]));
-    const label = !evidence ? null : row.kind === "filesystem.mount"
-      ? decodeFilesystemReading(evidence)?.path : decodeHttpEvidence(evidence)?.label;
+    const label = evidence && row.kind === "filesystem.mount" ? decodeFilesystemReading(evidence)?.path
+      : evidence && row.kind === "network.http" ? decodeHttpEvidence(evidence)?.label : null;
     return { ...row, label: label ?? row.resourceId };
   });
 }

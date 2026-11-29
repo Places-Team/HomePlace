@@ -345,7 +345,7 @@ test("OOM observations survive replay as historical events without implying reco
   assert.equal(await prisma.incidentTransition.count({ where: { incident: { sourceId } } }), 0);
 });
 
-test("disk history includes only configured downstream incidents in sequence", async (t) => {
+test("disk, mount and HTTP histories link only configured incidents in sequence", async (t) => {
   t.after(() => prisma.$disconnect());
   const diskSource = "chain-pve";
   const mountSource = "chain-guest";
@@ -389,6 +389,21 @@ test("disk history includes only configured downstream incidents in sequence", a
     ["filesystem.mount", "/vault", at(30), at(90)],
     ["network.http", "nextcloud-chain", at(45), at(120)],
   ]);
+  for (const related of detail?.relatedIncidents ?? []) {
+    const downstream = await readIncident(related.id, settings);
+    assert.deepEqual(downstream?.relatedIncidents.map(row => [row.id, row.kind, row.label]), [
+      [disk.id, "disk.link", "disk-1"],
+    ]);
+  }
+  const unrelated = await listIncidents({ sourceId: HTTP_SOURCE });
+  for (const resourceId of ["service-without-mount", "unrelated-service"]) {
+    const incident = unrelated.find(row => row.resourceId === resourceId);
+    assert.ok(incident);
+    assert.deepEqual((await readIncident(incident.id, settings))?.relatedIncidents, []);
+  }
+  const earlyProbe = unrelated.find(row => row.resourceId === "nextcloud-chain" && row.startedAt.getTime() === at(20).getTime());
+  assert.ok(earlyProbe);
+  assert.deepEqual((await readIncident(earlyProbe.id, settings))?.relatedIncidents, []);
   assert.equal(detail?.recoveredAt?.getTime(), at(1).getTime());
   assert.equal(detail?.impact, "unknown");
   assert.deepEqual((await readIncident(disk.id, "invalid JSON"))?.relatedIncidents, []);

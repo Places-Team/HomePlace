@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { prisma } from "../src/lib/db";
+import { diskMountCoverage } from "../src/lib/incidents/relatedIncidents";
 import { CheckpointConflict, ingestObservations, journalCoverage, listIncidents, readIncident } from "../src/lib/incidents/journal";
 import { POST } from "../src/app/api/monitoring/sources/[id]/observations/route";
 import type { FilesystemReading } from "../src/lib/incidents/hostSources";
@@ -1161,4 +1162,20 @@ test("SMART collector reads scoped Proxmox endpoints and stores derived disk ide
   assert.equal(disk?.reading.interfaceErrors, 3);
   assert.equal(JSON.stringify(disk).includes(hardware), false);
   assert.deepEqual(seen, ["/api2/json/nodes", "/api2/json/nodes/fixture-pve/disks/list", "/api2/json/nodes/fixture-pve/disks/smart"]);
+});
+
+test("mount coverage reports unlinked readings and configured mounts without samples", () => {
+  const mounts = [
+    { sourceId: "vm", resourceId: "root", reading: { path: "/" } },
+    { sourceId: "vm", resourceId: "vault", reading: { path: "/vault" } },
+    { sourceId: "other-vm", resourceId: "vault", reading: { path: "/vault" } },
+  ];
+  const mapping = { disk: { sourceId: "pve", resourceId: "disk" }, mount: { sourceId: "vm", resourceId: "vault" } };
+  const missing = { ...mapping, mount: { sourceId: "vm", resourceId: "shares" } };
+  const coverage = diskMountCoverage(mounts, JSON.stringify([mapping, missing, missing]));
+  assert.deepEqual(coverage.unlinked, [mounts[2]]);
+  assert.deepEqual(coverage.unobserved, [missing.mount]);
+  assert.equal(coverage.invalid, false);
+  assert.equal(diskMountCoverage(mounts, "{").invalid, true);
+  assert.deepEqual(diskMountCoverage(mounts, undefined).unlinked, mounts.slice(1));
 });

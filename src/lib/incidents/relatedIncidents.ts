@@ -79,23 +79,40 @@ async function upstreamIncidents(incident: IncidentIdentity, dependencies: Depen
   return matches.filter(row => row !== null);
 }
 
-function configuredDependencies(configuration: string | undefined): Dependency[] {
+function configuredDependencies(configuration: string | undefined): Dependency[] | null {
   if (!configuration?.trim()) return [];
   try {
     const parsed = links.safeParse(JSON.parse(configuration));
-    return parsed.success ? parsed.data : [];
+    return parsed.success ? parsed.data : null;
   } catch {
-    return [];
+    return null;
   }
+}
+
+const resourceKey = ({ sourceId, resourceId }: z.infer<typeof sourceIdentity>) =>
+  JSON.stringify([sourceId, resourceId]);
+
+export function diskMountCoverage<T extends z.infer<typeof sourceIdentity> & { reading: { path: string } }>(
+  filesystems: readonly T[],
+  configuration = process.env.HOMEPLACE_INCIDENT_DEPENDENCIES,
+) {
+  const dependencies = configuredDependencies(configuration);
+  const observed = new Set(filesystems.map(resourceKey));
+  const mapped = new Map((dependencies ?? []).map(({ mount }) => [resourceKey(mount), mount]));
+  return {
+    invalid: dependencies === null,
+    unlinked: filesystems.filter(row => row.reading.path !== "/" && !mapped.has(resourceKey(row))),
+    unobserved: [...mapped.entries()].filter(([key]) => !observed.has(key)).map(([, mount]) => mount),
+  };
 }
 
 type IncidentInterval = IncidentIdentity & { lastObservedAt: Date; recoveredAt: Date | null };
 
 export async function incidentMountChecks(incident: IncidentInterval, configuration: string | undefined) {
   if (incident.kind !== "disk.link") return [];
-  const targets = new Map(configuredDependencies(configuration)
+  const targets = new Map((configuredDependencies(configuration) ?? [])
     .filter(({ disk }) => matchesResource(disk, incident))
-    .map(({ mount }) => [JSON.stringify([mount.sourceId, mount.resourceId]), mount]));
+    .map(({ mount }) => [resourceKey(mount), mount]));
   const observedAt = { gte: incident.startedAt, lte: incident.recoveredAt ?? incident.lastObservedAt };
 
   return Promise.all([...targets.values()].map(async (mount) => {
@@ -120,7 +137,7 @@ export async function incidentServiceChecks(
   configuration: string | undefined,
 ) {
   if (incident.kind !== "disk.link" && incident.kind !== "filesystem.mount") return [];
-  const relatedTargets = new Set(configuredDependencies(configuration)
+  const relatedTargets = new Set((configuredDependencies(configuration) ?? [])
     .filter(({ disk, mount }) => matchesResource(incident.kind === "disk.link" ? disk : mount, incident))
     .flatMap(({ httpTargetId }) => httpTargetId ? [httpTargetId] : []));
   const window = { gte: incident.startedAt, lte: incident.recoveredAt ?? incident.lastObservedAt };
@@ -151,7 +168,7 @@ export async function incidentServiceChecks(
 export async function relatedDiskIncidents(incident: IncidentIdentity, configuration: string | undefined) {
   if (!["disk.link", "filesystem.mount", "network.http"].includes(incident.kind)) return [];
   const dependencies = configuredDependencies(configuration);
-  if (!dependencies.length) return [];
+  if (!dependencies?.length) return [];
   const matches = incident.kind === "disk.link"
     ? (await Promise.all(dependencies
       .filter(({ disk }) => matchesResource(disk, incident))

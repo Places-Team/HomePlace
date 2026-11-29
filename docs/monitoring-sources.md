@@ -214,3 +214,7 @@ For disk link incidents, the same dependency mapping shows the latest retained
 mount reading inside the incident interval, with the observation time and
 backing mount when it differs. A healthy observation after recovery does not
 confirm the mount was healthy during the interruption.
+
+The journal's **Disk and mount coverage** section shows observed non-root mount
+points without a physical disk mapping and configured mounts that have yet
+to report a sample. It also flags an invalid dependency configuration.

@@ -9,6 +9,7 @@ import { hostBootLabels, HOST_BOOT_SOURCE } from "@/lib/incidents/hostBoots";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, CardHeader } from "@/components/ui";
 import { journalCoverage, listIncidents } from "@/lib/incidents/journal";
+import { diskMountCoverage } from "@/lib/incidents/relatedIncidents";
 import { listFilesystemReadings } from "@/lib/incidents/filesystems";
 import { listAvailability } from "@/lib/incidents/availability";
 import { listBackupReadings } from "@/lib/incidents/backups";
@@ -77,9 +78,16 @@ export async function IncidentJournal({ locale, filters, before }: {
   ).length;
   const staleSourceCount = coverage.filter(source => source.stale).length;
   const backupSetup = backupSetupStatus(!!pbs?.tokenSecret, process.env.HOMEPLACE_PBS_BACKUPS, backups.map(row => row.resourceId));
+  const mountCoverage = diskMountCoverage(filesystems);
+  const mountCoverageGaps = mountCoverage.unlinked.length + mountCoverage.unobserved.length;
   const risks = [
     ...(forecastCount ? [{ id: "filesystems", label: d.capacityOutlook, count: forecastCount }] : []),
     ...(backupSetup || backupRiskCount ? [{ id: "backups", label: backupSetup ? d.backupSetup[backupSetup] : d.backupIssue, count: backupRiskCount }] : []),
+    ...(mountCoverage.invalid || mountCoverageGaps ? [{
+      id: "mount-coverage",
+      label: mountCoverage.invalid ? d.invalidDiskMountConfig : d.diskMountCoverageGap,
+      count: mountCoverageGaps,
+    }] : []),
     ...(staleSourceCount || !coverage.length ? [{ id: "coverage", label: coverage.length ? d.sourceWarning : d.noSource, count: staleSourceCount }] : []),
   ];
   const orderedActive = [...active.filter(row => row.severity !== "warn"), ...active.filter(row => row.severity === "warn")];
@@ -332,6 +340,25 @@ export async function IncidentJournal({ locale, filters, before }: {
             ))}
           </ul> : <p className="px-4 py-3 text-sm text-muted">{d.noThinPools}</p>}
         </ReadingGroup>
+        {(mountCoverage.invalid || mountCoverageGaps > 0) && (
+          <ReadingGroup id="mount-coverage" title={d.diskMountCoverageGap}>
+            {mountCoverage.invalid && <p className="px-4 py-3 text-sm text-warn">{d.invalidDiskMountConfig}</p>}
+            <ul className="divide-y divide-line">
+              {mountCoverage.unlinked.map(({ sourceId, resourceId, reading }) => (
+                <li key={JSON.stringify([sourceId, resourceId])} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                  <span className="break-words font-medium">{reading.path} · {sourceId}</span>
+                  <Badge tone="warn">{d.diskMountUnlinked}</Badge>
+                </li>
+              ))}
+              {mountCoverage.unobserved.map(({ sourceId, resourceId }) => (
+                <li key={JSON.stringify([sourceId, resourceId])} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                  <span className="break-words font-medium">{resourceId} · {sourceId}</span>
+                  <Badge tone="warn">{d.diskMountNoReadings}</Badge>
+                </li>
+              ))}
+            </ul>
+          </ReadingGroup>
+        )}
         <ReadingGroup id="coverage" title={d.coverage}>
           {coverage.length ? (
             <ul className="divide-y divide-line">

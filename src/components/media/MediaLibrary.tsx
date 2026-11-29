@@ -25,7 +25,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
-import { releasePeerCount } from "@/lib/mediaDownloadStatus";
+import { matchRequestDownload, releasePeerCount } from "@/lib/mediaDownloadStatus";
 import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
@@ -94,21 +94,6 @@ const eta = (seconds: number) =>
     : seconds > 3600
       ? `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`
       : `${Math.ceil(seconds / 60)}m`;
-const mediaKey = (value: string) =>
-  value
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-const matchingDownload = (title: string, items: DownloadItem[]) => {
-  const key = mediaKey(title);
-  return (
-    items.find(
-      (item) =>
-        mediaKey(item.name).includes(key) || key.includes(mediaKey(item.name)),
-    ) ?? null
-  );
-};
-
 export function MediaLibrary({
   d: dictionary,
   initialTab,
@@ -190,6 +175,10 @@ export function MediaLibrary({
   const [serviceIssues, setServiceIssues] = useState(initialServiceIssues);
   const [automationTasks, setAutomationTasks] = useState(
     initialAutomationTasks,
+  );
+  const downloadLinks = useMemo(
+    () => automationTasks.flatMap((task) => task.download ? [task.download] : []),
+    [automationTasks],
   );
   const [refreshingIssues, setRefreshingIssues] = useState(false);
   const [showAllServiceIssues, setShowAllServiceIssues] = useState(false);
@@ -853,7 +842,11 @@ export function MediaLibrary({
                       {item.kind === "movie" ? d.media.movieRequestFailed : d.media.seriesRequestFailed}
                     </p>
                   ) : (
-                    <RequestProgress status={item.status} download={matchingDownload(item.title, downloads)} d={d} />
+                    <RequestProgress
+                      status={item.status}
+                      download={item.status === "approved" ? matchRequestDownload(item, downloads, downloadLinks) : undefined}
+                      d={d}
+                    />
                   )}
                 </div>
                 <Badge

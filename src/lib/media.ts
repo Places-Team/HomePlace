@@ -2,7 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
-import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "./mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, type MediaDownloadLink } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import { readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
@@ -69,6 +69,13 @@ export type MediaQualityProfile = {
 export type MediaRequest = {
   id: number;
   title: string;
+  originalTitle?: string;
+  year?: number;
+  tmdbId?: number;
+  tvdbId?: number;
+  externalServiceId?: number;
+  serverId?: number;
+  is4k?: boolean;
   kind: MediaKind;
   status: string;
   requestedBy: string;
@@ -92,6 +99,7 @@ export type MediaAutomationTask = {
     | "failed"
     | "completed";
   detail: string;
+  download?: MediaDownloadLink;
   progress?: number;
   createdAt?: string;
 };
@@ -503,6 +511,18 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
                   : /download/i.test(rawState)
                     ? "downloading"
                     : "queued";
+            const tv = service === "sonarr";
+            const resource = tv ? item.series : item.movie;
+            const hash = String(item.downloadId ?? "").toLowerCase();
+            const download: MediaDownloadLink | undefined = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash) ? {
+              kind: tv ? "tv" : "movie",
+              hash,
+              tmdbId: mediaServiceId(resource?.tmdbId),
+              tvdbId: mediaServiceId(resource?.tvdbId),
+              externalServiceId: mediaServiceId(tv ? item.seriesId ?? resource?.id : item.movieId ?? resource?.id),
+              serverId: mediaServiceId(server.id, 0),
+              is4k: typeof server.is4k === "boolean" ? server.is4k : undefined,
+            } : undefined;
             tasks.push({
               id: `${service}:${server.id}:queue:${item.id ?? item.downloadId ?? item.title}`,
               title: String(
@@ -516,6 +536,7 @@ export async function mediaAutomationTasks(): Promise<MediaAutomationTask[]> {
               server: serverName,
               state,
               detail,
+              download,
               progress,
               createdAt: taskDate(item),
             });
@@ -733,6 +754,13 @@ export async function discoverMediaDetails(
   return details;
 }
 
+function mediaServiceId(value: unknown, min = 1): number | undefined {
+  if (typeof value !== "number" && typeof value !== "string") return;
+  if (typeof value === "string" && !/^\d+$/.test(value)) return;
+  const id = Number(value);
+  if (Number.isSafeInteger(id) && id >= min) return id;
+}
+
 export async function listMediaRequests(): Promise<MediaRequest[]> {
   const payload = await overseerrGet("/request?take=50&skip=0&sort=added");
   const results: Record<string, any>[] = Array.isArray(payload?.results) ? payload.results : [];
@@ -749,6 +777,12 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
     const media = raw.media ?? {};
     const kind: MediaKind = media.mediaType === "tv" ? "tv" : "movie";
     let title = String(media.title ?? media.name ?? raw.title ?? "").trim();
+    let originalTitle = String(media.originalTitle ?? media.originalName ?? "").trim();
+    let year = mediaYear(media.year) ?? mediaYear(String(media.releaseDate ?? media.firstAirDate ?? "").slice(0, 4));
+    let tvdbId = mediaServiceId(media.tvdbId);
+    const is4k = raw.is4k === true;
+    const externalServiceId = mediaServiceId(is4k ? media.externalServiceId4k : media.externalServiceId);
+    const serverId = mediaServiceId((is4k ? media.serviceId4k : media.serviceId) ?? raw.serverId, 0);
     let poster = tmdbImage(media.posterPath, "w500");
     if (!poster && media.jellyfinMediaId) {
       poster = `/api/media/jellyfin-image/${encodeURIComponent(String(media.jellyfinMediaId))}`;
@@ -756,26 +790,27 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
 
     // Seerr omits TMDB metadata from the request list. Its detail endpoint
     // supplies both the title and poster when TMDB is reachable.
-    const tmdbId = Number(media.tmdbId);
-    if ((!title || !poster) && Number.isInteger(tmdbId) && tmdbId > 0) {
+    const tmdbId = mediaServiceId(media.tmdbId);
+    if ((!title || !poster) && tmdbId) {
       const details = await overseerrGet(`/${kind === "tv" ? "tv" : "movie"}/${tmdbId}`);
       title ||= String(details?.title ?? details?.name ?? "").trim();
+      originalTitle ||= String(details?.originalTitle ?? details?.originalName ?? "").trim();
+      year ??= mediaYear(String(details?.releaseDate ?? details?.firstAirDate ?? "").slice(0, 4));
+      tvdbId ??= mediaServiceId(details?.externalIds?.tvdbId);
       poster ||= tmdbImage(details?.posterPath, "w500");
     }
 
     // Sonarr and Radarr also know tracked titles locally when TMDB is offline.
-    const externalId = Number(media.externalServiceId);
-    if (!title && Number.isInteger(externalId) && externalId > 0) {
+    if (!title && externalServiceId) {
       const choices: Record<string, any>[] = serverByKind[kind];
-      const preferredId = Number(media.serviceId ?? raw.serverId);
-      const server = choices.find((item) => Number(item.id) === preferredId) ??
+      const server = choices.find((item) => Number(item.id) === serverId) ??
         choices.find((item) => item.isDefault) ?? choices[0];
       const base = server && servarrBase(server);
       const apiKey = String(server?.apiKey ?? "").trim();
       if (base && apiKey) {
         try {
           const endpoint = kind === "tv" ? "series" : "movie";
-          const response = await fetch(`${base}/api/v3/${endpoint}/${externalId}`, {
+          const response = await fetch(`${base}/api/v3/${endpoint}/${externalServiceId}`, {
             headers: { "X-Api-Key": apiKey },
             cache: "no-store",
             signal: AbortSignal.timeout(2500),
@@ -783,6 +818,9 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
           if (response.ok) {
             const details = await limitedJson<Record<string, any>>(response);
             title = String(details.title ?? "").trim();
+            originalTitle ||= String(details.originalTitle ?? "").trim();
+            year ??= mediaYear(details.year);
+            tvdbId ??= mediaServiceId(details.tvdbId);
           }
         } catch {
           // Keep the request visible even when a local Arr service is offline.
@@ -791,7 +829,14 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
     }
     return {
       id: Number(raw.id),
-      title: title || `TMDB #${Number(media.tmdbId) || Number(raw.id)}`,
+      title: title || `TMDB #${tmdbId ?? Number(raw.id)}`,
+      originalTitle: originalTitle || undefined,
+      year,
+      tmdbId,
+      tvdbId,
+      externalServiceId,
+      serverId,
+      is4k,
       kind,
       status:
         ["pending", "approved", "declined", "failed", "completed"][

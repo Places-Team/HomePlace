@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, matchRequestDownload, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -42,4 +42,56 @@ test("a completed Arr search is distinct from a completed download", () => {
   assert.equal(arrSearchState("failed"), "failed");
   assert.equal(arrSearchState("aborted"), "failed");
   assert.equal(arrSearchState("unknown"), undefined);
+});
+
+test("matches the Arr torrent hash even when a release uses an unrelated title", () => {
+  const hash = "a".repeat(40);
+  const queued = { name: "Another-language-release", hash };
+  const request = { kind: "movie" as const, title: "Балерина", tmdbId: 541671, year: 2025 };
+  assert.equal(matchRequestDownload(request, [queued], [
+    { kind: "movie", tmdbId: 541671, hash: hash.toUpperCase() },
+  ]), queued);
+});
+
+test("uses full movie titles and the release year when matching a manual download", () => {
+  const request = { kind: "movie" as const, title: "Оно", originalTitle: "It", year: 2017 };
+  const correct = { name: "It.2017.1080p", hash: "a" };
+  assert.equal(matchRequestDownload(request, [
+    { name: "It.Comes.at.Night.2017", hash: "b" },
+    { name: "It.1990.1080p", hash: "c" },
+    { name: "Spirited.Away.2017", hash: "d" },
+    { name: "It", hash: "e" },
+    correct,
+  ], []), correct);
+});
+
+test("does not pick between ambiguous releases or reuse a torrent assigned to another movie", () => {
+  const request = { kind: "movie" as const, title: "Ballerina", year: 2025, tmdbId: 541671 };
+  const one = { name: "Ballerina.2025.1080p", hash: "a" };
+  const two = { name: "Ballerina.2025.720p", hash: "b" };
+  assert.equal(matchRequestDownload(request, [one, two], []), undefined);
+  assert.equal(matchRequestDownload(request, [one], [
+    { kind: "movie", tmdbId: 99999, hash: "a" },
+  ]), undefined);
+});
+
+test("matches an entire series title before an episode marker", () => {
+  const request = { kind: "tv" as const, title: "Lost", year: 2004 };
+  const right = { name: "Lost.S01E01.1080p", hash: "a" };
+  assert.equal(matchRequestDownload(request, [
+    { name: "Lost.In.Space.S01E01", hash: "b" },
+    { name: "Lost.2021.S01E01", hash: "c" },
+    right,
+  ], []), right);
+});
+
+test("keeps 4K progress on the matching Arr instance", () => {
+  const request = { kind: "tv" as const, title: "Show", tvdbId: 123, serverId: 0, is4k: true };
+  const standard = { name: "Show.S01E01.1080p", hash: "a" };
+  const ultraHd = { name: "Show.S01E01.2160p", hash: "b" };
+  assert.equal(matchRequestDownload(request, [standard, ultraHd], [
+    { kind: "tv", tvdbId: 123, serverId: 1, is4k: false, hash: "a" },
+    { kind: "tv", tvdbId: 123, serverId: 0, is4k: true, hash: "b" },
+  ]), ultraHd);
+  assert.equal(matchRequestDownload(request, [standard], []), undefined);
 });

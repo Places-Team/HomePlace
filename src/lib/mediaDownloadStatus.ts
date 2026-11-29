@@ -46,3 +46,63 @@ export function arrSearchState(status: string) {
       return "failed";
   }
 }
+
+type MediaIdentity = {
+  kind: "movie" | "tv";
+  tmdbId?: number;
+  tvdbId?: number;
+  externalServiceId?: number;
+  serverId?: number;
+  is4k?: boolean;
+};
+
+export type MediaDownloadLink = MediaIdentity & { hash: string };
+
+type RequestMatch = MediaIdentity & {
+  title: string;
+  originalTitle?: string;
+  year?: number;
+};
+
+function sameMedia(request: MediaIdentity, link: MediaIdentity) {
+  if (request.kind !== link.kind) return false;
+  if (request.is4k !== undefined && link.is4k !== undefined && request.is4k !== link.is4k) return false;
+  if (request.serverId !== undefined && link.serverId !== undefined && request.serverId !== link.serverId) return false;
+  if (request.kind === "tv" && request.tvdbId && link.tvdbId) return request.tvdbId === link.tvdbId;
+  if (request.tmdbId && link.tmdbId) return request.tmdbId === link.tmdbId;
+  return !!request.externalServiceId && request.externalServiceId === link.externalServiceId &&
+    request.serverId !== undefined && request.serverId === link.serverId;
+}
+
+const titleKey = (title: string) =>
+  title.normalize("NFKC").toLowerCase().replaceAll("ё", "е").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+export function matchRequestDownload<T extends { name: string; hash: string }>(
+  request: RequestMatch,
+  items: readonly T[],
+  links: readonly MediaDownloadLink[],
+): T | undefined {
+  const knownHashes = new Set(links.map((link) => link.hash.toLowerCase()));
+  const requestHashes = new Set(
+    links.filter((link) => sameMedia(request, link)).map((link) => link.hash.toLowerCase()),
+  );
+  const exact = items.filter((item) => requestHashes.has(item.hash.toLowerCase()));
+  if (requestHashes.size || request.is4k) return exact.length === 1 ? exact[0] : undefined;
+
+  const titles = new Set([request.title, request.originalTitle ?? ""].map(titleKey).filter(Boolean));
+  const fallback = items.filter((item) => {
+    if (knownHashes.has(item.hash.toLowerCase())) return false;
+    const name = titleKey(item.name);
+    for (const title of titles) {
+      if (!request.year && title === name) return true;
+      if (!name.startsWith(`${title} `)) continue;
+      const suffix = name.slice(title.length + 1);
+      const year = suffix.match(/^(\d{4})(?: |$)/)?.[1];
+      if (year && request.year && Number(year) !== request.year) continue;
+      if (request.kind === "movie" && year && Number(year) === request.year) return true;
+      if (request.kind === "tv" && /^(?:\d{4} )?s\d{1,2}(?:e\d{1,3})?(?: |$)/.test(suffix)) return true;
+    }
+    return false;
+  });
+  return fallback.length === 1 ? fallback[0] : undefined;
+}

@@ -199,6 +199,8 @@ export const ru: Dictionary = {
     requestQueueWarning: "Загрузка требует внимания",
     requestFileDownloaded: "Файл скачан",
     requestInLibrary: "В медиатеке",
+    requestFilterAttention: "Требуют внимания",
+    requestFilterActive: "В работе",
     requestPartlyInLibrary: "Частично в медиатеке",
     activityQueued: "В очереди",
     activityImporting: "Импорт",

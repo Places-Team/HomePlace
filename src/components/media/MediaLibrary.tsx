@@ -25,7 +25,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
-import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
+import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, mediaRequestGroup, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
 import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
@@ -168,6 +168,7 @@ export function MediaLibrary({
   );
   const [libraryDetailsError, setLibraryDetailsError] = useState("");
   const [requests, setRequests] = useState(initialRequests);
+  const [requestFilter, setRequestFilter] = useState<"all" | "attention" | "active" | "library">("all");
   const [downloads, setDownloads] = useState(initialDownloads.items);
   const [downloadsUnavailable, setDownloadsUnavailable] = useState(!!initialDownloads.unavailable);
   const downloadRevision = useRef(0);
@@ -181,6 +182,15 @@ export function MediaLibrary({
     () => automationTasks.flatMap((task) => task.download ? [task.download] : []),
     [automationTasks],
   );
+  const requestRows = useMemo(() => requests.map((item) => {
+    const availability = item.status === "approved" || item.status === "completed"
+      ? item.libraryAvailability : undefined;
+    const queueIssue = item.status === "approved" && availability !== "available"
+      ? findRequestQueueProblem(item, automationTasks) : undefined;
+    return { item, availability, queueIssue, group: mediaRequestGroup(item.status, availability, !!queueIssue) };
+  }), [requests, automationTasks]);
+  const visibleRequests = requestFilter === "all" ? requestRows
+    : requestRows.filter((row) => row.group === requestFilter);
   const [refreshingIssues, setRefreshingIssues] = useState(false);
   const [showAllServiceIssues, setShowAllServiceIssues] = useState(false);
   const [preferLocal, setPreferLocal] = useState(false);
@@ -828,15 +838,31 @@ export function MediaLibrary({
           <div className="space-y-5">
             {requests.length > 0 && (
               <section className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  {d.media.overseerrRequests}
-                </p>
-                {requests.map((item) => {
-                  const availability = item.status === "approved" || item.status === "completed"
-                    ? item.libraryAvailability : undefined;
-                  const queueIssue = item.status === "approved" && availability !== "available"
-                    ? findRequestQueueProblem(item, automationTasks) : undefined;
-                  return (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                    {d.media.overseerrRequests}
+                  </h2>
+                  <div className="flex flex-wrap gap-1" role="group" aria-label={d.media.requests}>
+                    {([
+                      ["all", d.media.all],
+                      ["attention", d.media.requestFilterAttention],
+                      ["active", d.media.requestFilterActive],
+                      ["library", d.media.requestInLibrary],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={requestFilter === key}
+                        onClick={() => setRequestFilter(key)}
+                        className={`rounded-control border px-2.5 py-1.5 text-xs font-medium focus-visible:outline focus-visible:outline-accent ${requestFilter === key ? "border-accent text-text" : "border-line text-muted hover:text-text"}`}
+                      >
+                        {label} <span className="tabular-nums">{key === "all" ? requestRows.length : requestRows.filter((row) => row.group === key).length}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {visibleRequests.length === 0 && <EmptyState title={d.media.noResults} />}
+                {visibleRequests.map(({ item, availability, queueIssue }) => (
               <div
                 key={item.id}
                 className="flex items-center gap-3 rounded-card border border-line bg-surface p-3"
@@ -934,8 +960,7 @@ export function MediaLibrary({
                   </Button>
                 )}
               </div>
-                  );
-                })}
+                ))}
               </section>
             )}
             {automationTasks.length > 0 && (

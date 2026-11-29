@@ -203,6 +203,8 @@ export const en = {
     requestQueueWarning: "Download needs attention",
     requestFileDownloaded: "File downloaded",
     requestInLibrary: "In library",
+    requestFilterAttention: "Needs attention",
+    requestFilterActive: "In progress",
     requestPartlyInLibrary: "Partially in library",
     activityQueued: "Queued",
     activityImporting: "Importing",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -121,4 +121,15 @@ test("ties an import warning or download error to the matching request", () => {
   assert.equal(findRequestQueueProblem(request, [unrelated, warning]), warning);
   assert.equal(findRequestQueueProblem(request, [warning, unrelated, failure]), failure);
   assert.equal(matchRequestDownload(request, [], [warning.download]), undefined);
+});
+
+test("groups requests by attention, ongoing work, and confirmed availability", () => {
+  assert.equal(mediaRequestGroup("approved", "available", false), "library");
+  assert.equal(mediaRequestGroup("approved", "partial", false), "library");
+  assert.equal(mediaRequestGroup("approved", "partial", true), "attention");
+  assert.equal(mediaRequestGroup("failed", undefined, false), "attention");
+  assert.equal(mediaRequestGroup("approved", undefined, false), "active");
+  assert.equal(mediaRequestGroup("pending", undefined, false), "active");
+  assert.equal(mediaRequestGroup("declined", undefined, false), undefined);
+  assert.equal(mediaRequestGroup("completed", undefined, false), undefined);
 });

@@ -155,3 +155,13 @@ export function mediaRequestStage({
   if (progress !== undefined && Number.isFinite(progress) && progress >= 100) return "downloaded";
   return availability ?? "unconfirmed";
 }
+
+export function mediaRequestGroup(
+  status: string,
+  availability: RequestLibraryAvailability | undefined,
+  hasQueueProblem: boolean,
+) {
+  if (status === "failed" || hasQueueProblem) return "attention";
+  if (availability) return "library";
+  if (status === "approved" || status === "pending") return "active";
+}

@@ -26,7 +26,7 @@ import type {
   RawReleaseSearch,
 } from "@/lib/media";
 import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
-import { appendMediaPage, appendRequestPage, mediaYear, refreshRequestHead } from "@/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaRequestsHref, mediaYear, refreshRequestHead } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
 import { Dialog } from "@/components/Dialog";
@@ -102,6 +102,7 @@ export function MediaLibrary({
   requests: initialRequests,
   initialRequestOffset,
   initialRequestTotal,
+  initialRequestView,
   downloads: initialDownloads,
   initialHistory,
   jellyfinProfiles,
@@ -118,6 +119,7 @@ export function MediaLibrary({
   requests: MediaRequest[];
   initialRequestOffset: number | null;
   initialRequestTotal: number | null;
+  initialRequestView: Parameters<typeof mediaRequestsHref>[0];
   downloads: { configured: boolean; items: DownloadItem[]; unavailable?: boolean };
   initialHistory: WatchEntryView[];
   jellyfinProfiles: JellyfinProfile[];
@@ -177,8 +179,7 @@ export function MediaLibrary({
   const [requestPageLoading, setRequestPageLoading] = useState(false);
   const [requestPageError, setRequestPageError] = useState(false);
   const requestArchiveLoaded = useRef(false);
-  const [requestQuery, setRequestQuery] = useState("");
-  const [requestFilter, setRequestFilter] = useState<"all" | "attention" | "active" | "library">("all");
+  const [{ query: requestQuery, filter: requestFilter }, setRequestView] = useState(initialRequestView);
   const [downloads, setDownloads] = useState(initialDownloads.items);
   const [downloadsUnavailable, setDownloadsUnavailable] = useState(!!initialDownloads.unavailable);
   const downloadRevision = useRef(0);
@@ -412,11 +413,22 @@ export function MediaLibrary({
     else if (nextKind !== result.kind) void runSearch(result.query, nextKind, result.year);
   }
 
+  function selectTab(next: Tab, requestView = { query: requestQuery, filter: requestFilter }) {
+    setTab(next);
+    const href = next === "requests" ? mediaRequestsHref(requestView)
+      : next === "discover" ? "/media" : `/media?tab=${next}`;
+    window.history.replaceState(null, "", href);
+  }
+
+  function updateRequestView(view: typeof initialRequestView) {
+    setRequestView(view);
+    window.history.replaceState(null, "", mediaRequestsHref(view));
+  }
+
   function openDownloads() {
     setSelected(null);
     setSelectedDetails(null);
-    setTab("downloads");
-    window.history.replaceState(null, "", "/media?tab=downloads");
+    selectTab("downloads");
   }
 
   function sendRequest(item: MediaCard, options: { is4k: boolean; seasons?: number[]; profileKey?: string }) {
@@ -448,8 +460,9 @@ export function MediaLibrary({
         setSelected(null);
         setSelectedDetails(null);
         setMessage(d.media.requestSent);
-        setTab("requests");
-        window.history.replaceState(null, "", "/media?tab=requests");
+        const requestView = { query: "", filter: "all" } as const;
+        setRequestView(requestView);
+        selectTab("requests", requestView);
 
       } catch {
         setRequestError(d.media.requestUnconfirmed);
@@ -622,8 +635,7 @@ export function MediaLibrary({
           <button
             key={item.key}
             onClick={() => {
-              setTab(item.key);
-              window.history.replaceState(null, "", item.key === "discover" ? "/media" : `/media?tab=${item.key}`);
+              selectTab(item.key);
               if (item.key === "discover" && !discoverLoaded) {
                 void runSearch(result.query, result.kind, result.year);
               }
@@ -886,7 +898,7 @@ export function MediaLibrary({
                   <Input
                     type="search"
                     value={requestQuery}
-                    onChange={(event) => setRequestQuery(event.target.value)}
+                    onChange={(event) => updateRequestView({ query: event.target.value, filter: requestFilter })}
                     maxLength={120}
                     placeholder={d.media.requestSearchPlaceholder}
                     aria-label={d.media.requestSearch}
@@ -904,7 +916,7 @@ export function MediaLibrary({
                         key={key}
                         type="button"
                         aria-pressed={requestFilter === key}
-                        onClick={() => setRequestFilter(key)}
+                        onClick={() => updateRequestView({ query: requestQuery, filter: key })}
                         className={`rounded-control border px-2.5 py-1.5 text-xs font-medium focus-visible:outline focus-visible:outline-accent ${requestFilter === key ? "border-accent text-text" : "border-line text-muted hover:text-text"}`}
                       >
                         {label} <span className="tabular-nums">{key === "all" ? matchingRequests.length : matchingRequests.filter((row) => row.group === key).length}</span>

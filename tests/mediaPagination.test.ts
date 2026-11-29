@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaRequestPageInfo, mediaRequestsHref, readMediaRequestView, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
 
 test("appending a media page preserves earlier batches and removes duplicate titles by type and ID", () => {
   const movie = { kind: "movie", id: 1, title: "First", rating: 5 };
@@ -39,4 +39,17 @@ test("uses a trustworthy Seerr total and handles integrations that omit it", () 
   assert.deepEqual(mediaRequestPageInfo(0, 50, undefined), { total: null, nextOffset: 50 });
   assert.deepEqual(mediaRequestPageInfo(0, 12, -1), { total: null, nextOffset: null });
   assert.deepEqual(mediaRequestPageInfo(90, 0, 82), { total: 82, nextOffset: null });
+});
+
+test("request view links preserve localized searches and recognized filters", () => {
+  const view = readMediaRequestView("Балерина & 2025", "library");
+  const href = mediaRequestsHref(view);
+  const url = new URL(href, "https://homeplace.example");
+  assert.equal(url.pathname, "/media");
+  assert.equal(url.searchParams.get("tab"), "requests");
+  assert.equal(url.searchParams.get("q"), "Балерина & 2025");
+  assert.equal(url.searchParams.get("filter"), "library");
+  assert.deepEqual(readMediaRequestView(["first", "second"], "unsupported"), { query: "", filter: "all" });
+  assert.equal(readMediaRequestView("x".repeat(121), "all").query.length, 120);
+  assert.equal(mediaRequestsHref({ query: "   ", filter: "all" }), "/media?tab=requests");
 });

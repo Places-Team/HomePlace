@@ -57,3 +57,22 @@ export function mediaRequestPageInfo(offset: number, count: number, reportedTota
   const hasMore = count > 0 && (total === null ? count === 50 : end < total);
   return { total, nextOffset: hasMore ? end : null };
 }
+
+type RequestView = {
+  query: string;
+  filter: "all" | "attention" | "active" | "library";
+};
+
+export function readMediaRequestView(query: unknown, filter: unknown): RequestView {
+  return {
+    query: typeof query === "string" ? query.slice(0, 120) : "",
+    filter: filter === "attention" || filter === "active" || filter === "library" ? filter : "all",
+  };
+}
+
+export function mediaRequestsHref({ query, filter }: RequestView): string {
+  const params = new URLSearchParams({ tab: "requests" });
+  if (query.trim()) params.set("q", query);
+  if (filter !== "all") params.set("filter", filter);
+  return `/media?${params}`;
+}

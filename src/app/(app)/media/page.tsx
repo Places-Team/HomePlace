@@ -1,5 +1,6 @@
 import { pageUser } from "@/lib/pageUser";
 import { dict } from "@/i18n";
+import { readMediaRequestView } from "@/lib/mediaPagination";
 import {
   discoverMedia,
   jellyfinLibrary,
@@ -28,10 +29,10 @@ function within<T>(
   ]);
 }
 
-export default async function MediaPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function MediaPage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string | string[]; filter?: string | string[] }> }) {
   const user = await pageUser();
   const d = dict(user.locale);
-  const requestedTab = (await searchParams).tab;
+  const { tab: requestedTab, q, filter } = await searchParams;
   const initialTab = requestedTab === "requests" || requestedTab === "downloads" || requestedTab === "history" || requestedTab === "library" || requestedTab === "health" ? requestedTab : "discover";
   const services = await servicesForDisplay();
   const [
@@ -84,6 +85,7 @@ export default async function MediaPage({ searchParams }: { searchParams: Promis
       requests={requests?.requests ?? []}
       initialRequestOffset={requests?.nextOffset ?? null}
       initialRequestTotal={requests?.total ?? null}
+      initialRequestView={readMediaRequestView(q, filter)}
       downloads={downloads}
       initialHistory={history}
       jellyfinProfiles={profiles}

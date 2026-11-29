@@ -407,6 +407,23 @@ test("disk, mount and HTTP histories link only configured incidents in sequence"
   assert.ok(earlyProbe);
   assert.deepEqual((await readIncident(earlyProbe.id, settings))?.relatedIncidents, []);
   assert.equal(detail?.recoveredAt?.getTime(), at(1).getTime());
+  const dashboard = await prisma.dashboard.create({ data: { name: "Incident probe fixture" } });
+  await prisma.item.create({ data: { id: "nextcloud-chain", dashboardId: dashboard.id, title: "Nextcloud fixture", kind: "service", checkKind: "http" } });
+  await prisma.uptimeCheck.createMany({ data: [
+    { itemId: "nextcloud-chain", at: at(-2), ok: true, status: 200 },
+    { itemId: "nextcloud-chain", at: at(0), ok: true, status: 204 },
+    { itemId: "nextcloud-chain", at: at(2), ok: true, status: 200 },
+  ] });
+  const withChecks = await readIncident(disk.id, settings);
+  const checks = new Map(withChecks?.serviceChecks.map(row => [row.targetId, row]));
+  assert.deepEqual(checks.get("nextcloud-chain"), {
+    targetId: "nextcloud-chain", label: "Nextcloud fixture", success: { at: at(0), status: 204 }, failure: null,
+  });
+  assert.equal(checks.get("service-without-mount")?.success, null);
+  assert.equal(checks.get("service-without-mount")?.failure, null);
+  const mountDetail = await readIncident(detail!.relatedIncidents[0].id, settings);
+  assert.equal(mountDetail?.serviceChecks[0].failure?.at.getTime(), at(45).getTime());
+  assert.equal(mountDetail?.serviceChecks[0].success, null);
   assert.equal(detail?.impact, "unknown");
   assert.deepEqual((await readIncident(disk.id, "invalid JSON"))?.relatedIncidents, []);
 });

@@ -203,3 +203,9 @@ without refreshing indexes or installing packages. HomePlace shows the count
 only when `/var/lib/apt/periodic/update-success-stamp` records a successful
 index update in the past 24 hours and the collector snapshot is fresh.
 Installations without that stamp show no update count.
+
+Disk and mount incident details include HTTP evidence for their configured
+`httpTargetId` dependencies. A successful probe shows its timestamp and
+response status. An HTTP incident opened during the same observation window
+is shown separately. Evidence outside the window does not establish service
+availability during the incident. The journal does not infer causation.

@@ -79,22 +79,58 @@ async function upstreamIncidents(incident: IncidentIdentity, dependencies: Depen
   return matches.filter(row => row !== null);
 }
 
-export async function relatedDiskIncidents(incident: IncidentIdentity, configuration: string | undefined) {
-  if (!["disk.link", "filesystem.mount", "network.http"].includes(incident.kind) || !configuration?.trim()) return [];
-  let decoded: unknown;
+function configuredDependencies(configuration: string | undefined): Dependency[] {
+  if (!configuration?.trim()) return [];
   try {
-    decoded = JSON.parse(configuration);
+    const parsed = links.safeParse(JSON.parse(configuration));
+    return parsed.success ? parsed.data : [];
   } catch {
     return [];
   }
-  const parsed = links.safeParse(decoded);
-  if (!parsed.success) return [];
+}
 
+export async function incidentServiceChecks(
+  incident: IncidentIdentity & { lastObservedAt: Date; recoveredAt: Date | null },
+  configuration: string | undefined,
+) {
+  if (incident.kind !== "disk.link" && incident.kind !== "filesystem.mount") return [];
+  const relatedTargets = new Set(configuredDependencies(configuration)
+    .filter(({ disk, mount }) => matchesResource(incident.kind === "disk.link" ? disk : mount, incident))
+    .flatMap(({ httpTargetId }) => httpTargetId ? [httpTargetId] : []));
+  const window = { gte: incident.startedAt, lte: incident.recoveredAt ?? incident.lastObservedAt };
+
+  return Promise.all([...relatedTargets].map(async (targetId) => {
+    const [item, success, failed] = await Promise.all([
+      prisma.item.findUnique({ where: { id: targetId }, select: { title: true } }),
+      prisma.uptimeCheck.findFirst({
+        where: { itemId: targetId, at: window, ok: true, status: { gte: 100, lte: 599 } },
+        orderBy: { at: "desc" },
+        select: { at: true, status: true },
+      }),
+      prisma.infrastructureIncident.findFirst({
+        where: { sourceId: HTTP_SOURCE, resourceId: targetId, kind: "network.http", startedAt: window },
+        orderBy: [...orderBy],
+        select: { startedAt: true },
+      }),
+    ]);
+    return {
+      targetId,
+      label: item?.title ?? targetId,
+      success,
+      failure: failed ? { at: failed.startedAt } : null,
+    };
+  }));
+}
+
+export async function relatedDiskIncidents(incident: IncidentIdentity, configuration: string | undefined) {
+  if (!["disk.link", "filesystem.mount", "network.http"].includes(incident.kind)) return [];
+  const dependencies = configuredDependencies(configuration);
+  if (!dependencies.length) return [];
   const matches = incident.kind === "disk.link"
-    ? (await Promise.all(parsed.data
+    ? (await Promise.all(dependencies
       .filter(({ disk }) => matchesResource(disk, incident))
       .map(dependency => downstreamIncidents(incident, dependency)))).flat()
-    : await upstreamIncidents(incident, parsed.data);
+    : await upstreamIncidents(incident, dependencies);
   const distinct = [...new Map(matches.map(row => [row.id, row])).values()];
   if (!distinct.length) return [];
 

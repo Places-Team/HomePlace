@@ -134,6 +134,23 @@ export default async function IncidentDetailPage({ params }: { params: Promise<{
           {metadata.map(([label, value]) => <div key={label} className="min-w-0 break-words"><dt className="text-muted">{label}</dt><dd>{value}</dd></div>)}
         </dl>
       </Card>
+      {incident.serviceChecks.length > 0 && (
+        <Card as="section">
+          <CardHeader title={d.serviceChecksDuringIncident} />
+          <ul className="divide-y divide-line">
+            {incident.serviceChecks.map(({ targetId, label, success, failure }) => (
+              <li key={targetId} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
+                <span className="min-w-0 break-words font-medium">{label}</span>
+                <div className="space-y-1 text-muted">
+                  {success && <p>{d.serviceResponded} · HTTP {success.status} · <time dateTime={success.at.toISOString()}>{time.format(success.at)}</time></p>}
+                  {failure && <p>{d.serviceProbeFailed} · <time dateTime={failure.at.toISOString()}>{time.format(failure.at)}</time></p>}
+                  {!success && !failure && <p>{d.serviceCheckUnknown}</p>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       {openingBackup && (
         <Card as="section">
           <CardHeader title={d.backups} />

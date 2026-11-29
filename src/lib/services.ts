@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { Agent, fetch as undiciFetch } from "undici";
 import { getSetting, setSetting } from "./db";
 import { decrypt, encrypt } from "./secretBox";
@@ -370,10 +371,15 @@ export async function saveQbit(input: QbitSettings | null): Promise<void> {
  * in on every dashboard refresh would show up in its log as a brute-force
  * attempt.
  */
-let qbitCookie: { value: string; until: number } | null = null;
+let qbitCookie: { key: string; value: string; until: number } | null = null;
 
-async function qbitLogin(cfg: QbitSettings): Promise<string | null> {
-  if (qbitCookie && qbitCookie.until > Date.now()) return qbitCookie.value;
+export function invalidateQbitLogin(cookie: string) {
+  if (qbitCookie?.value === cookie) qbitCookie = null;
+}
+
+export async function qbitLogin(cfg: QbitSettings): Promise<string | null> {
+  const key = createHash("sha256").update(JSON.stringify([cfg.url, cfg.username, cfg.password])).digest("hex");
+  if (qbitCookie?.key === key && qbitCookie.until > Date.now()) return qbitCookie.value;
 
   try {
     const res = await fetch(`${cfg.url}/api/v2/auth/login`, {
@@ -386,7 +392,7 @@ async function qbitLogin(cfg: QbitSettings): Promise<string | null> {
     });
     const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
     if (!res.ok || !cookie) return null;
-    qbitCookie = { value: cookie, until: Date.now() + 5 * 60_000 };
+    qbitCookie = { key, value: cookie, until: Date.now() + 5 * 60_000 };
     return cookie;
   } catch {
     return null;
@@ -408,7 +414,7 @@ export async function qbitState(): Promise<QbitState | null> {
   if (!transfer || !torrents) {
     // The cached cookie may have expired early; drop it so the next read logs
     // in again instead of failing forever.
-    qbitCookie = null;
+    invalidateQbitLogin(cookie);
     return null;
   }
 

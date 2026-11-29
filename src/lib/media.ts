@@ -13,6 +13,8 @@ import {
   overseerrConfig,
   prowlarrConfig,
   qbitConfig,
+  qbitLogin,
+  invalidateQbitLogin,
 } from "./services";
 
 export type MediaKind = "movie" | "tv";
@@ -1577,19 +1579,27 @@ async function qbitSession(config?: NonNullable<Awaited<ReturnType<typeof qbitCo
 export async function listDownloads(): Promise<{
   configured: boolean;
   items: DownloadItem[];
+  unavailable?: boolean;
 }> {
-  const session = await qbitSession();
-  if (!session) return { configured: !!(await qbitConfig()), items: [] };
+  const config = await qbitConfig();
+  if (!config) return { configured: false, items: [] };
+  const unavailable = { configured: true, items: [], unavailable: true };
+  const cookie = await qbitLogin(config);
+  if (!cookie) return unavailable;
   try {
     const response = await fetch(
-      `${session.cfg.url}/api/v2/torrents/info?sort=added_on&reverse=true&limit=100`,
+      `${config.url}/api/v2/torrents/info?sort=added_on&reverse=true&limit=100`,
       {
-        headers: { cookie: session.cookie, referer: session.cfg.url },
+        headers: { cookie, referer: config.url },
         cache: "no-store",
+        redirect: "error",
         signal: AbortSignal.timeout(10000),
       },
     );
-    if (!response.ok) return { configured: true, items: [] };
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) invalidateQbitLogin(cookie);
+      return unavailable;
+    }
     const payload = await limitedJson<Record<string, any>[]>(response);
     return {
       configured: true,
@@ -1606,7 +1616,7 @@ export async function listDownloads(): Promise<{
       })),
     };
   } catch {
-    return { configured: true, items: [] };
+    return unavailable;
   }
 }
 

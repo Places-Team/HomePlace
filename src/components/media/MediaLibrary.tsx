@@ -129,7 +129,7 @@ export function MediaLibrary({
   initialDiscover: DiscoverResult;
   library: { configured: boolean; items: JellyfinLibraryItem[] };
   requests: MediaRequest[];
-  downloads: { configured: boolean; items: DownloadItem[] };
+  downloads: { configured: boolean; items: DownloadItem[]; unavailable?: boolean };
   initialHistory: WatchEntryView[];
   jellyfinProfiles: JellyfinProfile[];
   initialServiceIssues: MediaServiceIssue[];
@@ -183,6 +183,9 @@ export function MediaLibrary({
   const [libraryDetailsError, setLibraryDetailsError] = useState("");
   const [requests, setRequests] = useState(initialRequests);
   const [downloads, setDownloads] = useState(initialDownloads.items);
+  const [downloadsUnavailable, setDownloadsUnavailable] = useState(!!initialDownloads.unavailable);
+  const downloadRevision = useRef(0);
+  const requestRevision = useRef(0);
   const [history, setHistory] = useState(initialHistory);
   const [serviceIssues, setServiceIssues] = useState(initialServiceIssues);
   const [automationTasks, setAutomationTasks] = useState(
@@ -224,27 +227,64 @@ export function MediaLibrary({
 
   useEffect(() => {
     if (tab !== "requests" && tab !== "downloads") return;
-    let stopped = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const interval = tab === "downloads" ? 10_000 : 20_000;
+    let timer: number | undefined;
+    let running = false;
+
+    const refreshDownloads = async () => {
+      const revision = downloadRevision.current;
+      try {
+        const response = await fetch("/api/media/downloads", { cache: "no-store", signal });
+        if (!response.ok) throw new Error("Downloads unavailable");
+        const data = await response.json() as { items: DownloadItem[]; unavailable?: boolean };
+        if (signal.aborted || revision !== downloadRevision.current) return;
+        setDownloadsUnavailable(!!data.unavailable);
+        if (!data.unavailable) setDownloads(data.items);
+      } catch {
+        if (!signal.aborted && revision === downloadRevision.current) setDownloadsUnavailable(true);
+      }
+    };
+
+    const refreshRequests = async () => {
+      const revision = requestRevision.current;
+      const response = await fetch("/api/link/media/requests", { cache: "no-store", signal });
+      if (!response.ok) return;
+      const { requests } = await response.json();
+      if (!signal.aborted && revision === requestRevision.current) setRequests(requests);
+    };
+
     const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
-      const refreshRequests = async () => {
-        const response = await fetch("/api/link/media/requests", { cache: "no-store" });
-        if (!response.ok) return;
-        const { requests } = await response.json();
-        if (!stopped) setRequests(requests);
-      };
-      await Promise.allSettled([
-        readMediaAutomationTasks().then(tasks => { if (!stopped) setAutomationTasks(tasks); }),
-        tab === "requests" ? refreshRequests() : null,
-      ]);
+      window.clearTimeout(timer);
+      if (running || signal.aborted || document.visibilityState !== "visible") return;
+      running = true;
+      const work = [];
+      if (initialDownloads.configured) work.push(refreshDownloads());
+      if (tab === "requests") {
+        work.push(
+          refreshRequests(),
+          readMediaAutomationTasks().then((tasks) => {
+            if (!signal.aborted) setAutomationTasks(tasks);
+          }),
+        );
+      }
+      await Promise.allSettled(work);
+      running = false;
+      if (!signal.aborted && document.visibilityState === "visible") {
+        timer = window.setTimeout(() => void refresh(), interval);
+      }
     };
+
+    const visibilityChanged = () => void refresh();
+    document.addEventListener("visibilitychange", visibilityChanged);
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 20_000);
     return () => {
-      stopped = true;
-      window.clearInterval(timer);
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [tab]);
+  }, [tab, initialDownloads.configured]);
 
   function refreshServiceHealth() {
     setRefreshingIssues(true);
@@ -336,12 +376,6 @@ export function MediaLibrary({
     setSelectedDetails(null);
     setTab("downloads");
     window.history.replaceState(null, "", "/media?tab=downloads");
-    void fetch("/api/media/downloads", { cache: "no-store" })
-      .then(async response => {
-        if (!response.ok) throw new Error("downloads unavailable");
-        setDownloads((await response.json()).items);
-      })
-      .catch(() => setMessage(d.media.downloadListUnavailable));
   }
 
   function sendRequest(item: MediaCard, options: { is4k: boolean; seasons?: number[]; profileKey?: string }) {
@@ -845,11 +879,12 @@ export function MediaLibrary({
                     onClick={() =>
                       startTransition(async () => {
                         const response = await cancelMediaRequest(item.id);
-                        if (response.ok)
-                          setRequests((current) =>
-                            current.filter((entry) => entry.id !== item.id),
-                          );
-                        else setMessage(response.error ?? d.common.failed);
+                        if (response.ok) {
+                          requestRevision.current += 1;
+                          setRequests((current) => current.filter((entry) => entry.id !== item.id));
+                        } else {
+                          setMessage(response.error ?? d.common.failed);
+                        }
                       })
                     }
                   >
@@ -886,6 +921,7 @@ export function MediaLibrary({
           <EmptyState title={d.media.configureQbit} />
         ) : downloads.length ? (
           <div className="space-y-2">
+            {downloadsUnavailable && <p role="status" className="text-sm text-warn">{d.media.downloadListUnavailable}</p>}
             {downloads.map((item) => (
               <DownloadRow
                 key={item.hash}
@@ -899,19 +935,21 @@ export function MediaLibrary({
                       action,
                       deleteFiles,
                     );
-                    if (!response.ok)
+                    if (!response.ok) {
                       setMessage(response.error ?? d.common.failed);
-                    if (response.ok && action === "delete")
-                      setDownloads((current) =>
-                        current.filter((entry) => entry.hash !== item.hash),
-                      );
+                      return;
+                    }
+                    downloadRevision.current += 1;
+                    if (action === "delete") {
+                      setDownloads((current) => current.filter((entry) => entry.hash !== item.hash));
+                    }
                   })
                 }
               />
             ))}
           </div>
         ) : (
-          <EmptyState title={d.media.noDownloads} />
+          <EmptyState title={downloadsUnavailable ? d.media.downloadListUnavailable : d.media.noDownloads} />
         ))}
       <Dialog
         open={!!selected}
@@ -1717,7 +1755,7 @@ function RequestProgress({
   d: MediaDictionary;
 }) {
   const percent = download
-    ? Math.max(0, Math.min(100, download.progress * 100))
+    ? Math.max(0, Math.min(100, download.progress))
     : 0;
   const complete = !!download && percent >= 99.95;
   const current = complete || status === "completed" ? 3 : download ? 2 : status === "approved" ? 1 : 0;

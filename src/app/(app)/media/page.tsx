@@ -66,6 +66,7 @@ export default async function MediaPage({ searchParams }: { searchParams: Promis
     within(listDownloads(), {
       configured: !!services.qbittorrent.url,
       items: [],
+      unavailable: !!services.qbittorrent.url,
     }),
     watchHistory(user.id),
     within(jellyfinProfiles(), []),

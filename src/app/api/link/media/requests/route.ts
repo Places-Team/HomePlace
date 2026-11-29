@@ -34,12 +34,11 @@ export async function POST(request: Request) {
   if (seasons && (seasons.length > 100 || seasons.some((value) => !Number.isInteger(value) || Number(value) < 1 || Number(value) > 100))) {
     return NextResponse.json({ error: "invalid seasons" }, { status: 400 });
   }
-  const profiles = await mediaQualityProfiles(kind);
   const profileKey = typeof input.profileKey === "string" ? input.profileKey : null;
-  const profile = profileKey ? profiles.find((item) => item.key === profileKey) : undefined;
+  const profile = profileKey ? (await mediaQualityProfiles(kind)).find((item) => item.key === profileKey) : undefined;
   if (profileKey && !profile) return NextResponse.json({ error: "quality profile unavailable" }, { status: 409 });
   const result = await createMediaRequest({
-    kind, mediaId, seasons: seasons as number[] | undefined,
+    kind, mediaId, is4k: input.is4k === true, seasons: seasons as number[] | undefined,
     ...(profile ? { serverId: profile.serverId, profileId: profile.profileId, rootFolder: profile.rootFolder, is4k: profile.is4k } : {}),
   });
   return NextResponse.json(result, { status: result.ok ? 201 : 409 });

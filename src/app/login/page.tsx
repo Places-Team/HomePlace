@@ -8,10 +8,10 @@ import { LoginForm } from "./LoginForm";
 
 export const dynamic = "force-dynamic";
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; incident?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; incident?: string; next?: string }> }) {
   const query = await searchParams;
   if (await needsSetup()) redirect("/setup");
-  if (await currentUser()) redirect(incidentReviewPath(query.incident) ?? "/");
+  if (await currentUser()) redirect(incidentReviewPath(query.incident) ?? (query.next === "media" ? "/media" : "/"));
 
   const d = dict(settings.defaultLocale());
 
@@ -22,7 +22,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         <h1 className="text-2xl font-semibold tracking-tight">{d.auth.signIn}</h1>
       </div>
 
-      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} />
+      <LoginForm d={d} initialError={lookup(d, query.error)} incident={validIncidentId(query.incident) ? query.incident : undefined} returnToMedia={query.next === "media"} />
     </main>
   );
 }

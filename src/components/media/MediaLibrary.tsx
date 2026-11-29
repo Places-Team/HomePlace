@@ -7,12 +7,9 @@ import {
   manageDownload,
   readJellyfinDetails,
   readMediaAutomationTasks,
-  readMediaDetails,
   readMediaServiceIssues,
-  requestMedia,
   searchMedia,
   searchProwlarrReleases,
-  sendProwlarrRelease,
 } from "@/actions/media";
 import type { Dictionary } from "@/i18n";
 import type {
@@ -28,6 +25,7 @@ import type {
   MediaServiceIssue,
   RawReleaseSearch,
 } from "@/lib/media";
+import { releasePeerCount } from "@/lib/mediaDownloadStatus";
 import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
@@ -60,6 +58,18 @@ type DiscoverResult = {
 type MediaDictionary = Dictionary & {
   media: Dictionary["mediaCenter"] & Dictionary["media"];
 };
+
+function MediaActionError({ message, d }: { message: string; d: MediaDictionary }) {
+  return (
+    <p role="alert" className="break-words text-sm text-danger">
+      {message === "unauthorized" ? (
+        <a href="/login?next=media" className="underline">{d.media.signInAgain}</a>
+      ) : message === "qbitNotConfigured" ? (
+        <a href="/settings?section=services" className="underline">{d.media.qbitNotConfigured}</a>
+      ) : message}
+    </p>
+  );
+}
 
 const statusTone = (status: MediaCard["status"]) =>
   status === "available"
@@ -162,6 +172,9 @@ export function MediaLibrary({
     MediaQualityProfile[]
   >([]);
   const [selectedDetailsError, setSelectedDetailsError] = useState("");
+  const [requestError, setRequestError] = useState("");
+  const requestLock = useRef(false);
+  const detailsSequence = useRef(0);
   const [librarySelected, setLibrarySelected] =
     useState<JellyfinLibraryItem | null>(null);
   const [libraryDetails, setLibraryDetails] = useState<JellyfinDetails | null>(
@@ -214,8 +227,16 @@ export function MediaLibrary({
     let stopped = false;
     const refresh = async () => {
       if (document.visibilityState !== "visible") return;
-      const tasks = await readMediaAutomationTasks();
-      if (!stopped) setAutomationTasks(tasks);
+      const refreshRequests = async () => {
+        const response = await fetch("/api/link/media/requests", { cache: "no-store" });
+        if (!response.ok) return;
+        const { requests } = await response.json();
+        if (!stopped) setRequests(requests);
+      };
+      await Promise.allSettled([
+        readMediaAutomationTasks().then(tasks => { if (!stopped) setAutomationTasks(tasks); }),
+        tab === "requests" ? refreshRequests() : null,
+      ]);
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 20_000);
@@ -310,29 +331,40 @@ export function MediaLibrary({
     else if (nextKind !== result.kind) void runSearch(result.query, nextKind, result.year);
   }
 
-  function sendRequest(
-    item: MediaCard,
-    options: {
-      is4k: boolean;
-      seasons?: number[];
-      serverId?: number;
-      profileId?: number;
-      rootFolder?: string;
-    },
-  ) {
+  function openDownloads() {
+    setSelected(null);
+    setSelectedDetails(null);
+    setTab("downloads");
+    window.history.replaceState(null, "", "/media?tab=downloads");
+    void fetch("/api/media/downloads", { cache: "no-store" })
+      .then(async response => {
+        if (!response.ok) throw new Error("downloads unavailable");
+        setDownloads((await response.json()).items);
+      })
+      .catch(() => setMessage(d.media.downloadListUnavailable));
+  }
+
+  function sendRequest(item: MediaCard, options: { is4k: boolean; seasons?: number[]; profileKey?: string }) {
+    if (requestLock.current) return;
+    requestLock.current = true;
+    setRequestError("");
     startTransition(async () => {
-      const response = await requestMedia({
-        kind: item.kind,
-        mediaId: item.id,
-        ...options,
-      });
-      setMessage(
-        response.ok ? d.media.requestSent : (response.error ?? d.common.failed),
-      );
-      if (response.ok) {
-        if ("requests" in response && response.requests)
-          setRequests(response.requests);
-        setResult((current) => ({
+      try {
+        const response = await fetch("/api/link/media/requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: item.kind, mediaId: item.id, ...options }),
+        });
+        if (response.status === 401) {
+          setRequestError("unauthorized");
+          return;
+        }
+        const result = await response.json();
+        if (!response.ok || !result.ok) {
+          setRequestError(result.error || d.media.requestFailed);
+          return;
+        }
+        setResult(current => ({
           ...current,
           batches: current.batches.map(batch => batch.map(entry =>
             entry.kind === item.kind && entry.id === item.id ? { ...entry, status: "requested" } : entry,
@@ -340,22 +372,40 @@ export function MediaLibrary({
         }));
         setSelected(null);
         setSelectedDetails(null);
+        setMessage(d.media.requestSent);
         setTab("requests");
+        window.history.replaceState(null, "", "/media?tab=requests");
+
+      } catch {
+        setRequestError(d.media.requestUnconfirmed);
+      } finally {
+        requestLock.current = false;
       }
     });
   }
 
   function openDiscoverDetails(item: MediaCard) {
+    const sequence = ++detailsSequence.current;
     setSelected(item);
     setSelectedDetails(null);
     setSelectedProfiles([]);
     setSelectedDetailsError("");
+    setRequestError("");
     startTransition(async () => {
-      const response = await readMediaDetails(item.kind, item.id);
-      if (response.ok && response.details) {
-        setSelectedDetails(response.details);
-        setSelectedProfiles(response.profiles ?? []);
-      } else setSelectedDetailsError(response.error ?? d.common.failed);
+      try {
+        const response = await fetch(`/api/link/media/${item.kind}/${item.id}`, { cache: "no-store" });
+        if (sequence !== detailsSequence.current) return;
+        if (!response.ok) {
+          setSelectedDetailsError(response.status === 401 ? "unauthorized" : d.media.detailsUnavailable);
+          return;
+        }
+        const { details, profiles } = await response.json();
+        if (sequence !== detailsSequence.current) return;
+        setSelectedDetails(details);
+        setSelectedProfiles(profiles ?? []);
+      } catch {
+        if (sequence === detailsSequence.current) setSelectedDetailsError(d.media.detailsUnavailable);
+      }
     });
   }
 
@@ -594,7 +644,7 @@ export function MediaLibrary({
             <>
               <div className="grid gap-2 rounded-card border border-line bg-surface p-3 md:grid-cols-[minmax(20rem,1fr)_auto_auto]">
                 <form
-                  className="flex flex-wrap gap-2 sm:flex-nowrap"
+                  className="grid min-w-0 grid-cols-[minmax(0,1fr)_5rem_auto] gap-2 max-sm:grid-cols-[5rem_minmax(0,1fr)]"
                   onSubmit={(event) => {
                     event.preventDefault();
                     void runSearch(query.trim(), result.kind, mediaYear(year));
@@ -604,7 +654,8 @@ export function MediaLibrary({
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={d.media.searchPlaceholder}
-                    className="min-w-0 flex-1"
+                    aria-label={d.media.searchPlaceholder}
+                    className="min-w-0 max-sm:col-span-2"
                     maxLength={120}
                   />
                   <Input
@@ -617,7 +668,7 @@ export function MediaLibrary({
                     pattern="[0-9]{4}"
                     maxLength={4}
                     inputMode="numeric"
-                    className="w-20 shrink-0"
+                    className="min-w-0"
                   />
                   <Button type="submit" variant="primary" disabled={searching || loadingMore}>
                     {searching ? d.common.loading : d.common.search}
@@ -763,11 +814,13 @@ export function MediaLibrary({
                       ? new Date(item.createdAt).toLocaleDateString(d.lang)
                       : ""}
                   </p>
-                  <RequestProgress
-                    status={item.status}
-                    download={matchingDownload(item.title, downloads)}
-                    d={d}
-                  />
+                  {item.status === "failed" ? (
+                    <p className="mt-2 text-sm text-danger">
+                      {item.kind === "movie" ? d.media.movieRequestFailed : d.media.seriesRequestFailed}
+                    </p>
+                  ) : (
+                    <RequestProgress status={item.status} download={matchingDownload(item.title, downloads)} d={d} />
+                  )}
                 </div>
                 <Badge
                   tone={
@@ -775,7 +828,7 @@ export function MediaLibrary({
                       ? "ok"
                       : item.status === "pending"
                         ? "warn"
-                        : "neutral"
+                        : item.status === "failed" ? "danger" : "neutral"
                   }
                 >
                   {item.status === "pending" ? d.media.pending
@@ -869,33 +922,24 @@ export function MediaLibrary({
         title={selected?.title ?? d.media.details}
         wide
       >
-        {selected &&
-          (selectedDetails ? (
+        {selected && (selectedDetails || selectedDetailsError ? (
+          <>
+            {selectedDetailsError && <MediaActionError message={selectedDetailsError} d={d} />}
             <MediaDetails
-              item={selectedDetails}
+              key={`${selected.kind}:${selected.id}`}
+              item={selectedDetails ?? { ...selected, genres: [], studios: [], seasons: [] }}
               profiles={selectedProfiles}
               d={d}
-              disabled={pending || !canManage}
+              disabled={pending || !canManage || selectedDetailsError === "unauthorized"}
+              requestError={requestError}
               onClose={() => setSelected(null)}
-              onRequest={(options) => sendRequest(selected, options)}
+              onRequest={options => sendRequest(selected, options)}
+              onOpenDownloads={openDownloads}
             />
-          ) : selectedDetailsError ? (
-            <>
-              <MediaDetails
-                item={{ ...selected, genres: [], studios: [], seasons: [] }}
-                profiles={[]}
-                d={d}
-                disabled={pending || !canManage}
-                onClose={() => setSelected(null)}
-                onRequest={(options) => sendRequest(selected, options)}
-              />
-              <p className="text-xs text-warn">{selectedDetailsError}</p>
-            </>
-          ) : (
-            <div className="py-12 text-center text-sm text-muted">
-              {d.media.loadingDetails}
-            </div>
-          ))}
+          </>
+        ) : (
+          <div className="py-12 text-center text-sm text-muted">{d.media.loadingDetails}</div>
+        ))}
       </Dialog>
       <Dialog
         open={!!librarySelected}
@@ -1014,18 +1058,20 @@ function MediaDetails({
   disabled,
   onClose,
   onRequest,
+  requestError,
+  onOpenDownloads,
 }: {
   item: MediaDetailsData;
   profiles: MediaQualityProfile[];
   d: MediaDictionary;
   disabled: boolean;
   onClose: () => void;
+  requestError: string;
+  onOpenDownloads: () => void;
   onRequest: (options: {
     is4k: boolean;
     seasons?: number[];
-    serverId?: number;
-    profileId?: number;
-    rootFolder?: string;
+    profileKey?: string;
   }) => void;
 }) {
   const [quality, setQuality] = useState(profiles[0]?.key ?? "standard");
@@ -1145,9 +1191,7 @@ function MediaDetails({
             onClick={() =>
               onRequest({
                 is4k: selectedProfile?.is4k ?? quality === "4k",
-                serverId: selectedProfile?.serverId,
-                profileId: selectedProfile?.profileId,
-                rootFolder: selectedProfile?.rootFolder,
+                profileKey: selectedProfile?.key,
                 seasons:
                   item.kind === "tv" && !allSeasons ? seasons : undefined,
               })
@@ -1155,6 +1199,7 @@ function MediaDetails({
           >
             {d.media.confirmRequest}
           </Button>
+          {requestError && <MediaActionError message={requestError} d={d} />}
         </section>
       )}
       {item.status !== "missing" && (
@@ -1169,7 +1214,7 @@ function MediaDetails({
           <span className="ml-2 text-muted">{d.media.alreadyTracked}</span>
         </div>
       )}
-      <ReleaseSearchPanel item={item} d={d} disabled={disabled} />
+      <ReleaseSearchPanel item={item} d={d} disabled={disabled} onOpenDownloads={onOpenDownloads} />
       <div className="flex justify-end">
         <Button onClick={onClose}>{d.common.close}</Button>
       </div>
@@ -1181,56 +1226,85 @@ function ReleaseSearchPanel({
   item,
   d,
   disabled,
+  onOpenDownloads,
 }: {
   item: MediaDetailsData;
   d: MediaDictionary;
   disabled: boolean;
+  onOpenDownloads: () => void;
 }) {
   const [query, setQuery] = useState(item.title || item.originalTitle || "");
   const [season, setSeason] = useState(item.seasons[0]?.number ?? 1);
   const [result, setResult] = useState<RawReleaseSearch | null>(null);
   const [notice, setNotice] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [sending, setSending] = useState<string | null>(null);
+  const sendingLock = useRef(false);
+  const [sendError, setSendError] = useState<{ id: string; message: string } | null>(null);
   const [sent, setSent] = useState<Set<string>>(new Set());
   const [releasePending, startReleaseTransition] = useTransition();
 
   const search = () => {
-    if (!query.trim()) return;
+    const submittedQuery = query.trim();
+    if (!submittedQuery) return;
     setNotice("");
     startReleaseTransition(async () => {
-      const next = await searchProwlarrReleases({
-        kind: item.kind,
-        mediaId: item.id,
-        tvdbId: item.tvdbId,
-        query,
-        title: item.title,
-        originalTitle: item.originalTitle,
-        season,
-      });
-      setResult(next);
-      if (next.error)
-        setNotice(
-          next.error === "prowlarrAuth"
-            ? d.media.prowlarrAuth
-            : next.error === "prowlarrUnavailable"
-              ? d.media.prowlarrUnavailable
-              : next.error,
-        );
+      try {
+        const next = await searchProwlarrReleases({
+          kind: item.kind,
+          mediaId: item.id,
+          tvdbId: item.tvdbId,
+          query: submittedQuery,
+          title: item.title,
+          originalTitle: item.originalTitle,
+          season,
+        });
+        setResult(next);
+        setAppliedQuery(submittedQuery);
+        if (next.error)
+          setNotice(
+            next.error === "prowlarrAuth"
+              ? d.media.prowlarrAuth
+              : next.error === "prowlarrUnavailable"
+                ? d.media.prowlarrUnavailable
+                : next.error,
+          );
+      } catch {
+        setNotice(d.media.prowlarrUnavailable);
+      }
     });
   };
 
-  const send = (releaseId: string) => {
-    setNotice("");
-    startReleaseTransition(async () => {
-      const response = await sendProwlarrRelease({
-        kind: item.kind,
-        query,
-        releaseId,
+  const send = async (releaseId: string) => {
+    if (sendingLock.current) return;
+    sendingLock.current = true;
+    setSending(releaseId);
+    setSendError(null);
+    try {
+      const response = await fetch("/api/media/downloads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: item.kind, query: appliedQuery, releaseId }),
       });
-      if (response.ok) {
-        setSent((current) => new Set(current).add(releaseId));
-        setNotice(d.media.sentToQbit);
-      } else setNotice(response.error ?? d.common.failed);
-    });
+      const result = await response.json();
+      if (response.ok && result.ok) {
+        setSent(current => new Set(current).add(releaseId));
+        return;
+      }
+      const errors: Record<string, string> = {
+        qbitRejectedRelease: d.media.qbitRejectedRelease,
+        prowlarrAuth: d.media.prowlarrAuth,
+        prowlarrUnavailable: d.media.prowlarrUnavailable,
+        prowlarrNotConfigured: d.media.prowlarrNotConfigured,
+      };
+      setSendError({ id: releaseId, message: response.status === 401 ? "unauthorized" :
+        errors[result.error] ?? result.error ?? d.common.failed });
+    } catch {
+      setSendError({ id: releaseId, message: d.media.downloadUnconfirmed });
+    } finally {
+      setSending(null);
+      sendingLock.current = false;
+    }
   };
 
   return (
@@ -1299,7 +1373,8 @@ function ReleaseSearchPanel({
                   <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
                     <Badge tone="neutral">{release.indexer}</Badge>
                     {release.size > 0 && <span>{size(release.size)}</span>}
-                    {release.seeders !== undefined && (
+                    {releasePeerCount(release) !== undefined && <span>{d.media.peers} {releasePeerCount(release)}</span>}
+                  {release.seeders !== undefined && (
                       <span>
                         {release.seeders} {d.media.seeds}
                       </span>
@@ -1358,14 +1433,19 @@ function ReleaseSearchPanel({
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={disabled || releasePending || sent.has(release.id)}
-                  onClick={() => send(release.id)}
+                  disabled={disabled || releasePending || !!sending || sent.has(release.id)}
+                  onClick={() => void send(release.id)}
                 >
-                  {sent.has(release.id)
-                    ? d.media.sentToQbit
-                    : d.media.sendToQbit}
+                  {sending === release.id ? d.media.sendingToQbit : sent.has(release.id) ? d.media.sentToQbit : d.media.sendToQbit}
                 </Button>
               </div>
+              {sent.has(release.id) && (
+                <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-ok">{d.media.qbitAcceptedRelease}</span>
+                  <Button size="sm" onClick={onOpenDownloads}>{d.media.openDownloads}</Button>
+                </div>
+              )}
+              {sendError?.id === release.id && <MediaActionError message={sendError.message} d={d} />}
             </article>
           ))}
         </div>

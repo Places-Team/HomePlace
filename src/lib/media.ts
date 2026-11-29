@@ -2,7 +2,8 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
-import { limitedJson } from "./outbound";
+import { compareReleasePeers, qbitAcceptedAdd } from "./mediaDownloadStatus";
+import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import {
   jellyfinAuthHeaders,
@@ -1484,7 +1485,7 @@ export async function searchRawMediaReleases(input: {
             : [],
         };
       })
-      .sort((a, b) => (b.seeders ?? -1) - (a.seeders ?? -1)),
+      .sort(compareReleasePeers),
   };
 }
 
@@ -1524,10 +1525,14 @@ export async function addRawMediaRelease(input: {
   const query = input.query.trim().slice(0, 160);
   if (!query || !/^[a-f0-9]{24}$/.test(input.releaseId))
     return { ok: false, error: "Invalid release" };
+  const config = await qbitConfig();
+  if (!config) return { ok: false, error: "qbitNotConfigured" };
   const raw = await rawProwlarrSearch(query);
+  if (raw.error) return { ok: false, error: raw.error };
+  if (!raw.configured) return { ok: false, error: "prowlarrNotConfigured" };
   const release = raw.releases.find((item) => item.id === input.releaseId);
   if (!release) return { ok: false, error: "Release is no longer available" };
-  const session = await qbitSession();
+  const session = await qbitSession(config);
   if (!session) return { ok: false, error: "qBittorrent is not available" };
   const category = await arrDownloadCategory(input.kind);
   try {
@@ -1543,21 +1548,22 @@ export async function addRawMediaRelease(input: {
         category,
       }),
       cache: "no-store",
+      redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    return response.ok
-      ? { ok: true }
-      : { ok: false, error: `qBittorrent returned HTTP ${response.status}` };
+    if (!response.ok) return { ok: false, error: `qBittorrent returned HTTP ${response.status}` };
+    const body = new TextDecoder().decode(await limitedBytes(response, 1024));
+    return qbitAcceptedAdd(response.status, body) ? { ok: true } : { ok: false, error: "qbitRejectedRelease" };
   } catch {
     return { ok: false, error: "qBittorrent did not respond" };
   }
 }
 
-async function qbitSession(): Promise<{
+async function qbitSession(config?: NonNullable<Awaited<ReturnType<typeof qbitConfig>>>): Promise<{
   cfg: NonNullable<Awaited<ReturnType<typeof qbitConfig>>>;
   cookie: string;
 } | null> {
-  const cfg = await qbitConfig();
+  const cfg = config ?? await qbitConfig();
   if (!cfg) return null;
   try {
     const login = await fetch(`${cfg.url}/api/v2/auth/login`, {

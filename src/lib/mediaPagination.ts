@@ -29,3 +29,23 @@ export function mediaYearPath(kind: "movie" | "tv", year: number, page: number, 
   });
   return `/discover/${kind === "movie" ? "movies" : "tv"}?${params}`;
 }
+
+type RequestRow = { id: number; createdAt: string };
+
+export function appendRequestPage<T extends RequestRow>(current: readonly T[], page: readonly T[]): T[] {
+  const rows = new Map(current.map((row) => [row.id, row]));
+  for (const row of page) {
+    if (!rows.has(row.id)) rows.set(row.id, row);
+  }
+  return [...rows.values()];
+}
+
+export function refreshRequestHead<T extends RequestRow>(current: readonly T[], head: T[], keepArchive: boolean): T[] {
+  if (!keepArchive || head.length === 0) return head;
+  const last = head[head.length - 1];
+  const boundary = Date.parse(last.createdAt);
+  return appendRequestPage(head, current.filter((row) => {
+    const date = Date.parse(row.createdAt);
+    return date < boundary || ((date === boundary || !Number.isFinite(date + boundary)) && row.id < last.id);
+  }));
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendMediaPage, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, refreshRequestHead, mediaYear, mediaYearPath } from "../src/lib/mediaPagination";
 
 test("appending a media page preserves earlier batches and removes duplicate titles by type and ID", () => {
   const movie = { kind: "movie", id: 1, title: "First", rating: 5 };
@@ -18,4 +18,17 @@ test("a catalog year uses release dates for movies and premiere dates for TV", (
     "/discover/movies?page=2&language=ru&primaryReleaseDateGte=2022-01-01&primaryReleaseDateLte=2022-12-31");
   assert.equal(mediaYearPath("tv", 2022, 1, "en"),
     "/discover/tv?page=1&language=en&firstAirDateGte=2022-01-01&firstAirDateLte=2022-12-31");
+});
+
+test("appends overlapping request pages without replacing fresher rows", () => {
+  const first = [{ id: 3, createdAt: "2026-11-29", status: "approved" }];
+  const older = [{ id: 3, createdAt: "2026-11-29", status: "pending" }, { id: 2, createdAt: "2026-11-28", status: "pending" }];
+  assert.deepEqual(appendRequestPage(first, older), [...first, older[1]]);
+});
+
+test("refreshes the newest requests and preserves loaded archive rows", () => {
+  const current = [4, 3, 2, 1].map(id => ({ id, createdAt: "2026-11-29" }));
+  assert.deepEqual(refreshRequestHead(current, [{ id: 5, createdAt: "2026-11-29" }, current[1]], true)
+    .map(row => row.id), [5, 3, 2, 1]);
+  assert.deepEqual(refreshRequestHead(current, [], false), []);
 });

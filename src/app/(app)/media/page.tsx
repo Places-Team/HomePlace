@@ -5,7 +5,7 @@ import {
   jellyfinLibrary,
   jellyfinProfiles,
   listDownloads,
-  listMediaRequests,
+  listMediaRequestPage,
   mediaAutomationTasks,
   mediaServiceIssues,
 } from "@/lib/media";
@@ -62,7 +62,7 @@ export default async function MediaPage({ searchParams }: { searchParams: Promis
       configured: !!(services.jellyfin.url || services.jellyfin.localUrl),
       items: [],
     }),
-    within(listMediaRequests(), []),
+    within(listMediaRequestPage(), null),
     within(listDownloads(), {
       configured: !!services.qbittorrent.url,
       items: [],
@@ -81,7 +81,8 @@ export default async function MediaPage({ searchParams }: { searchParams: Promis
       initialTab={initialTab}
       initialDiscover={discover}
       library={library}
-      requests={requests}
+      requests={requests?.requests ?? []}
+      initialRequestOffset={requests?.nextOffset ?? null}
       downloads={downloads}
       initialHistory={history}
       jellyfinProfiles={profiles}

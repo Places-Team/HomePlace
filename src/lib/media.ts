@@ -763,11 +763,23 @@ function mediaServiceId(value: unknown, min = 1): number | undefined {
 const readRequestMetadata = createRequestMetadataCache();
 
 export async function listMediaRequests(): Promise<MediaRequest[]> {
+  return (await listMediaRequestPage())?.requests ?? [];
+}
+
+export async function listMediaRequestPage(offset = 0): Promise<{
+  requests: MediaRequest[];
+  nextOffset: number | null;
+} | null> {
   const config = await overseerrConfig();
-  if (!config) return [];
-  const payload = await overseerrGet("/request?take=50&skip=0&sort=added", config);
-  const results: Record<string, any>[] = Array.isArray(payload?.results) ? payload.results : [];
-  if (!results.length) return [];
+  if (!config) return { requests: [], nextOffset: null };
+  const payload = await overseerrGet(`/request?take=50&skip=${offset}&sort=added`, config);
+  if (!Array.isArray(payload?.results)) return null;
+  const results: Record<string, any>[] = payload.results;
+  const end = offset + results.length;
+  const total = payload.pageInfo?.results;
+  const hasMore = results.length > 0 &&
+    (Number.isSafeInteger(total) ? end < total : results.length === 50);
+  if (!results.length) return { requests: [], nextOffset: null };
 
   const origin = createHash("sha256")
     .update(JSON.stringify([config.url, config.apiKey]))
@@ -784,7 +796,7 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
     return list;
   };
 
-  return Promise.all(results.map(async (raw) => {
+  const requests = await Promise.all(results.map(async (raw) => {
     const media = raw.media ?? {};
     const kind: MediaKind = media.mediaType === "tv" ? "tv" : "movie";
     let title = String(media.title ?? media.name ?? raw.title ?? "").trim();
@@ -878,6 +890,7 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
       poster,
     };
   }));
+  return { requests, nextOffset: hasMore ? end : null };
 }
 
 export async function createMediaRequest(input: {

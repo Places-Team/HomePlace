@@ -26,7 +26,7 @@ import type {
   RawReleaseSearch,
 } from "@/lib/media";
 import { findRequestQueueProblem, isRequestDownload, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, releasePeerCount, type RequestLibraryAvailability } from "@/lib/mediaDownloadStatus";
-import { appendMediaPage, mediaYear } from "@/lib/mediaPagination";
+import { appendMediaPage, appendRequestPage, mediaYear, refreshRequestHead } from "@/lib/mediaPagination";
 import { Badge, EmptyState, Meter } from "@/components/ui";
 import { Button, Input, Select } from "@/components/form";
 import { Dialog } from "@/components/Dialog";
@@ -100,6 +100,7 @@ export function MediaLibrary({
   initialDiscover,
   library,
   requests: initialRequests,
+  initialRequestOffset,
   downloads: initialDownloads,
   initialHistory,
   jellyfinProfiles,
@@ -114,6 +115,7 @@ export function MediaLibrary({
   initialDiscover: DiscoverResult;
   library: { configured: boolean; items: JellyfinLibraryItem[] };
   requests: MediaRequest[];
+  initialRequestOffset: number | null;
   downloads: { configured: boolean; items: DownloadItem[]; unavailable?: boolean };
   initialHistory: WatchEntryView[];
   jellyfinProfiles: JellyfinProfile[];
@@ -168,6 +170,10 @@ export function MediaLibrary({
   );
   const [libraryDetailsError, setLibraryDetailsError] = useState("");
   const [requests, setRequests] = useState(initialRequests);
+  const [requestOffset, setRequestOffset] = useState(initialRequestOffset);
+  const [requestPageLoading, setRequestPageLoading] = useState(false);
+  const [requestPageError, setRequestPageError] = useState(false);
+  const requestArchiveLoaded = useRef(false);
   const [requestQuery, setRequestQuery] = useState("");
   const [requestFilter, setRequestFilter] = useState<"all" | "attention" | "active" | "library">("all");
   const [downloads, setDownloads] = useState(initialDownloads.items);
@@ -253,10 +259,12 @@ export function MediaLibrary({
 
     const refreshRequests = async () => {
       const revision = requestRevision.current;
-      const response = await fetch("/api/link/media/requests", { cache: "no-store", signal });
+      const response = await fetch("/api/link/media/requests?offset=0", { cache: "no-store", signal });
       if (!response.ok) return;
-      const { requests } = await response.json();
-      if (!signal.aborted && revision === requestRevision.current) setRequests(requests);
+      const { requests, nextOffset } = await response.json();
+      if (signal.aborted || revision !== requestRevision.current) return;
+      setRequests((current) => refreshRequestHead(current, requests, requestArchiveLoaded.current));
+      if (!requestArchiveLoaded.current) setRequestOffset(nextOffset ?? null);
     };
 
     const refresh = async () => {
@@ -289,6 +297,28 @@ export function MediaLibrary({
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
   }, [tab, initialDownloads.configured]);
+
+  async function loadOlderRequests() {
+    if (requestOffset === null || requestPageLoading) return;
+    setRequestPageLoading(true);
+    setRequestPageError(false);
+    const revision = requestRevision.current;
+    try {
+      // Repeat a few entries so recent deletions are less likely to skip an older row.
+      const offset = Math.max(0, requestOffset - 10);
+      const response = await fetch(`/api/link/media/requests?offset=${offset}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Requests unavailable");
+      const { requests, nextOffset } = await response.json();
+      if (revision !== requestRevision.current) return;
+      requestArchiveLoaded.current = true;
+      setRequests((current) => appendRequestPage(current, requests));
+      setRequestOffset(nextOffset > requestOffset ? nextOffset : null);
+    } catch {
+      setRequestPageError(true);
+    } finally {
+      setRequestPageLoading(false);
+    }
+  }
 
   function refreshServiceHealth() {
     setRefreshingIssues(true);
@@ -984,6 +1014,12 @@ export function MediaLibrary({
                 )}
               </div>
                 ))}
+                {requestPageError && <p role="alert" className="text-sm text-danger">{d.media.loadMoreFailed}</p>}
+                {requestOffset !== null && (
+                  <Button variant="ghost" disabled={requestPageLoading} onClick={() => void loadOlderRequests()}>
+                    {requestPageLoading ? d.common.loading : d.media.loadMore}
+                  </Button>
+                )}
               </section>
             )}
             {automationTasks.length > 0 && (

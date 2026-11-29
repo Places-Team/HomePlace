@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { listMediaRequests, createMediaRequest, mediaQualityProfiles } from "@/lib/media";
+import { listMediaRequestPage, createMediaRequest, mediaQualityProfiles } from "@/lib/media";
 import { linkMediaAccess } from "@/lib/linkMediaAccess";
 import { boundedJson, checkDeviceActionRateLimit } from "@/lib/linkRequest";
 import { isSameOriginRequest } from "@/lib/security";
@@ -10,7 +10,18 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const access = await linkMediaAccess(request);
   if (!access) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  return NextResponse.json({ requests: await listMediaRequests() }, { headers: { "cache-control": "private, no-store" } });
+  const rawOffset = new URL(request.url).searchParams.get("offset");
+  const offset = Number(rawOffset ?? 0);
+  if ((rawOffset !== null && !/^\d{1,10}$/.test(rawOffset)) || offset > 2_147_483_647) {
+    return NextResponse.json({ error: "invalid request offset" }, { status: 400 });
+  }
+  const page = await listMediaRequestPage(offset);
+  if (!page && rawOffset !== null) {
+    return NextResponse.json({ error: "media requests unavailable" }, { status: 502 });
+  }
+  return NextResponse.json(page ?? { requests: [], nextOffset: null }, {
+    headers: { "cache-control": "private, no-store" },
+  });
 }
 
 export async function POST(request: Request) {

@@ -21,6 +21,7 @@ import { ContainerLoadChart } from "@/components/containers/ContainerLoadChart";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { bytes, percent, duration } from "@/lib/format";
 import { filesystemUsage } from "@/lib/filesystemUsage";
+import { LINUX_MAINTENANCE_METRIC, readHostMaintenance } from "@/lib/hostMaintenance";
 
 export const dynamic = "force-dynamic";
 
@@ -279,6 +280,7 @@ function withHostLink(instance: string, range: Range) {
 // ─────────────────────────────── Single host ─────────────────────────────
 
 async function HostView({ d, instance, range }: { d: ReturnType<typeof dict>; instance: string; range: Range }) {
+  const hostSelector = `{instance=${JSON.stringify(instance)}}`;
   const [
     cpuHistory,
     memHistory,
@@ -295,6 +297,7 @@ async function HostView({ d, instance, range }: { d: ReturnType<typeof dict>; in
     load15,
     cores,
     up,
+    maintenanceSamples,
   ] = await Promise.all([
     queryRange(Q.cpuPercent(instance), range.minutes, range.points),
     queryRange(Q.memoryPercent(instance), range.minutes, range.points),
@@ -311,8 +314,10 @@ async function HostView({ d, instance, range }: { d: ReturnType<typeof dict>; in
     queryOne(Q.load15(instance)),
     queryOne(Q.cpuCount(instance)),
     queryOne(Q.uptimeSeconds(instance)),
+    query(`(node_uname_info${hostSelector} and (time() - timestamp(node_uname_info${hostSelector}) < 300)) or ${LINUX_MAINTENANCE_METRIC}${hostSelector}`),
   ]);
 
+  const maintenance = readHostMaintenance(maintenanceSamples);
   const filesystems = filesystemUsage(sizes, avail)
     .sort((a, b) => b.total - a.total);
 
@@ -321,6 +326,32 @@ async function HostView({ d, instance, range }: { d: ReturnType<typeof dict>; in
 
   return (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <Card className="lg:col-span-2">
+        <CardHeader
+          title={d.monitoring.hostMaintenance}
+          action={maintenance.rebootRequired === undefined ? undefined : (
+            <Badge tone={maintenance.rebootRequired ? "warn" : "neutral"}>
+              {maintenance.rebootRequired ? d.monitoring.rebootRequired : d.monitoring.noRebootFlag}
+            </Badge>
+          )}
+        />
+        <dl className="flex flex-wrap gap-x-8 gap-y-3 p-4 text-sm">
+          <div>
+            <dt className="text-muted">{d.monitoring.runningKernel}</dt>
+            <dd className="mt-1 font-mono">{maintenance.runningRelease ?? d.widgets.noData}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">{d.monitoring.installedKernel}</dt>
+            <dd className="mt-1 font-mono">{maintenance.installedRelease ?? d.widgets.noData}</dd>
+          </div>
+          {maintenance.rebootRequired === undefined && (
+            <div>
+              <dt className="text-muted">{d.monitoring.rebootStatus}</dt>
+              <dd className="mt-1">{d.widgets.noData}</dd>
+            </div>
+          )}
+        </dl>
+      </Card>
       <Card>
         <CardHeader
           title={d.monitoring.cpu}

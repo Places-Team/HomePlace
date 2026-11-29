@@ -615,6 +615,12 @@ export const en = {
     envHint: "names only — values are never shown",
   },
   monitoring: {
+    hostMaintenance: "Host maintenance",
+    rebootRequired: "Reboot required",
+    noRebootFlag: "No reboot flag",
+    runningKernel: "Running kernel",
+    installedKernel: "Installed kernel",
+    rebootStatus: "Reboot status",
     title: "Monitoring",
     host: "Host",
     allHosts: "All hosts",

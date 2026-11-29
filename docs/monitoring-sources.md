@@ -183,3 +183,17 @@ The journal retains brief failures while notification timing follows the existin
 With monitoring enabled, HomePlace reads the queues of directly configured Sonarr and Radarr instances every two minutes. The collector reads up to three pages per instance. An explicit download failure or blocked import opens an incident for that download. Recognized import diagnostics appear as categories. Credentials, paths, release names and raw error text stay out of the journal.
 
 The timeline records a return to downloading or importing separately from a confirmed import. A missing row or unavailable queue leaves the outcome unconfirmed. The incident then shows its last observation. This collector covers download and import states from Sonarr and Radarr. Search results, indexer availability and Jellyfin indexing require separate observations.
+
+## Linux reboot status and kernel version
+
+The Monitoring host view reads the running release from `node_uname_info`.
+On Debian and Ubuntu, `sh scripts/monitoring/read-linux-maintenance.sh` prints
+a read-only node_exporter textfile sample. Publish it atomically in your
+configured textfile collector directory, under the same scrape target as
+`node_uname_info`. Refresh it at least every five minutes. HomePlace ignores
+snapshots older than 15 minutes, including when an exporter continues serving
+an old file.
+
+The reboot indicator reflects `/run/reboot-required`. The installed release
+comes from the package-managed `vmlinuz` symlink when present. It does not
+predict the bootloader selection or list pending package upgrades.

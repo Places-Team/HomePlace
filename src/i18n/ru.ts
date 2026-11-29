@@ -617,6 +617,12 @@ export const ru: Dictionary = {
     envHint: "только имена — значения не показываются",
   },
   monitoring: {
+    hostMaintenance: "Обслуживание хоста",
+    rebootRequired: "Требуется перезагрузка",
+    noRebootFlag: "Флага перезагрузки нет",
+    runningKernel: "Запущенное ядро",
+    installedKernel: "Установленное ядро",
+    rebootStatus: "Статус перезагрузки",
     title: "Мониторинг",
     host: "Хост",
     allHosts: "Все хосты",

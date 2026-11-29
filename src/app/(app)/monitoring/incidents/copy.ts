@@ -1,6 +1,8 @@
+import { enEvidenceLabels, ruEvidenceLabels } from "@/lib/incidents/evidenceLabels";
 import { isDiskErrorEvent } from "@/lib/incidents/observations";
 
 const en = {
+  ...enEvidenceLabels,
   filterCategory: "Category", filterReview: "Review status", allCategories: "All categories", allReviews: "All statuses",
   applyFilters: "Apply filters", clearFilters: "Clear filters", noIncidentMatches: "No incidents match these filters",
   reviewStatuses: { unseen: "Unseen", seen: "Seen" },
@@ -69,8 +71,6 @@ const en = {
   dockerApiIssue: "Docker API check failed",
   mediaQueueIssue: "Media queue problem", mediaQueueCheck: "Check the download and import status in the media queue.",
   mediaQueueLink: "Open downloads", mediaQueueUnconfirmed: "Outcome unconfirmed",
-  mediaQueueStates: { "download-failed": "Download failed", "import-blocked": "Import blocked", downloading: "Downloading", "waiting-import": "Waiting for import", importing: "Importing", imported: "Imported", unknown: "Unknown" },
-  mediaQueueReasons: { "path-unavailable": "Path unavailable", "permission-denied": "Access to file denied", "no-importable-files": "No eligible files found" },
   httpIssue: "HTTP check failed", httpCheck: "Check DNS, connectivity or service logs according to the observed failure.", probeLocation: "Observation point", homeplaceServer: "HomePlace server",
   httpStates: { "http-response": "HTTP response", "http-auth": "Authorization response", "http-client": "HTTP client error", "http-gateway": "Gateway or proxy error",
     "http-server": "HTTP server error", "missing-address": "No address", dns: "DNS lookup failed", timeout: "Request timed out", tls: "TLS error",
@@ -90,8 +90,6 @@ const en = {
   markSeen: "Mark as seen", seen: "Seen", muteHour: "Mute for 1 hour", unmute: "Unmute",
   mutedUntil: "Muted until", maintenance: "Scheduled maintenance",
   backupDomains: { "same-host": "Same physical host", independent: "Independent host", unknown: "Host independence unknown" },
-  backupStates: { fresh: "Fresh snapshot", overdue: "Overdue", missing: "No snapshot", unknown: "No snapshot evidence" },
-  backupComponents: { covered: "Evidence found", missing: "Missing", overdue: "Overdue", unknown: "Not confirmed", excluded: "Excluded" },
   backupSources: { ok: "Available", "access-denied": "Access denied", unavailable: "Unavailable", unknown: "No data", "not-configured": "Not configured" },
   backupAttempts: { passed: "Succeeded", running: "Running", warning: "Warnings", failed: "Failed", unknown: "Unknown" },
   events: {
@@ -102,6 +100,7 @@ const en = {
 };
 
 const ru: typeof en = {
+  ...ruEvidenceLabels,
   filterCategory: "Категория", filterReview: "Просмотр", allCategories: "Все категории", allReviews: "Все статусы",
   applyFilters: "Применить", clearFilters: "Сбросить", noIncidentMatches: "Нет инцидентов по выбранным фильтрам",
   reviewStatuses: { unseen: "Не просмотрено", seen: "Просмотрено" },
@@ -171,8 +170,6 @@ const ru: typeof en = {
   dockerApiIssue: "Сбой проверки Docker API",
   mediaQueueIssue: "Проблема в очереди медиатеки", mediaQueueCheck: "Проверьте состояние загрузки и импорта в очереди медиатеки.",
   mediaQueueLink: "Открыть загрузки", mediaQueueUnconfirmed: "Исход не подтверждён",
-  mediaQueueStates: { "download-failed": "Ошибка загрузки", "import-blocked": "Импорт заблокирован", downloading: "Загружается", "waiting-import": "Ожидает импорта", importing: "Импортируется", imported: "Импортировано", unknown: "Неизвестно" },
-  mediaQueueReasons: { "path-unavailable": "Путь недоступен", "permission-denied": "Нет доступа к файлу", "no-importable-files": "Подходящих файлов нет" },
   httpIssue: "Сбой HTTP-проверки", httpCheck: "Проверьте DNS, соединение или журнал сервиса в зависимости от ошибки.", probeLocation: "Точка проверки", homeplaceServer: "Сервер HomePlace",
   httpStates: { "http-response": "Ответ HTTP", "http-auth": "Ответ авторизации", "http-client": "Ошибка запроса HTTP", "http-gateway": "Ошибка шлюза или прокси",
     "http-server": "Ошибка сервера HTTP", "missing-address": "Нет адреса", dns: "Ошибка DNS", timeout: "Время ожидания истекло", tls: "Ошибка TLS",
@@ -192,8 +189,6 @@ const ru: typeof en = {
   markSeen: "Отметить просмотренным", seen: "Просмотрено", muteHour: "Приглушить на час", unmute: "Включить уведомления",
   mutedUntil: "Приглушено до", maintenance: "Запланированные работы",
   backupDomains: { "same-host": "На том же физическом сервере", independent: "На независимом сервере", unknown: "Независимость копии неизвестна" },
-  backupStates: { fresh: "Копия свежая", overdue: "Копия просрочена", missing: "Копии нет", unknown: "Копия не подтверждена" },
-  backupComponents: { covered: "Подтверждено", missing: "Отсутствует", overdue: "Просрочено", unknown: "Не подтверждено", excluded: "Исключено" },
   backupSources: { ok: "Доступно", "access-denied": "Доступ запрещён", unavailable: "Недоступно", unknown: "Нет данных", "not-configured": "Не настроено" },
   backupAttempts: { passed: "Успешно", running: "Выполняется", warning: "С предупреждениями", failed: "Ошибка", unknown: "Неизвестно" },
   events: {

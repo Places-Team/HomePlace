@@ -98,11 +98,14 @@ export function assessBackup(
   };
 }
 
+export function backupAttemptFailedAfterSnapshot(reading: BackupReading): boolean {
+  return reading.lastAttempt?.outcome === "failed" &&
+    (!reading.lastSnapshotAt || Date.parse(reading.lastAttempt.at) > Date.parse(reading.lastSnapshotAt));
+}
+
 export function evaluateBackup(reading: BackupReading): "ok" | "problem" | "unknown" {
-  const failedAttempt = reading.lastAttempt?.outcome === "failed" &&
-    (!reading.lastSnapshotAt || Date.parse(reading.lastAttempt.at) >= Date.parse(reading.lastSnapshotAt));
   if (reading.snapshotState === "missing" || reading.snapshotState === "overdue" || reading.verification === "failed" ||
-      failedAttempt || reading.components.some(item => item.state === "missing" || item.state === "overdue")) return "problem";
+      backupAttemptFailedAfterSnapshot(reading) || reading.components.some(item => item.state === "missing" || item.state === "overdue")) return "problem";
   if (reading.snapshotState === "unknown" || reading.unreadableSnapshots || reading.components.some(item => item.state === "unknown") ||
       (reading.attemptSource === "ok" && (!reading.lastAttempt || reading.lastAttempt.outcome === "unknown")) ||
       reading.attemptSource === "access-denied" || reading.attemptSource === "unavailable" || reading.attemptSource === "unknown") return "unknown";

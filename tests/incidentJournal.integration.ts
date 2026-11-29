@@ -903,6 +903,26 @@ test("Telegram distinguishes Docker replacements and reports measured disk laten
   ), { title: "Incident opened", body: "Sustained disk read latency\nStorage · sdc · 54–67 ms" });
 });
 
+test("incident messages identify blocked imports and failed backup verification", () => {
+  const message = { title: "Incident opened", body: "Infrastructure warning" };
+  const media = { label: "Example Movie", instance: "Media server", service: "radarr",
+    state: "import-blocked", reason: "permission-denied" };
+  assert.deepEqual(incidentMessageDetails(message, "media.queue", "en", {
+    kind: "media.queue-observation", facts: JSON.stringify(media),
+  }), { ...message, body: "Radarr · Media server · Example Movie\nImport blocked · Access to file denied" });
+  assert.equal(incidentMessageDetails(message, "media.queue", "en", {
+    kind: "media.queue-observation", facts: JSON.stringify({ ...media, rawError: "/private/credential" }),
+  }), undefined);
+
+  const backup = { label: "Home server", failureDomain: "independent", maxAgeHours: 24,
+    snapshotSource: "ok", attemptSource: "ok", snapshotState: "fresh",
+    lastSnapshotAt: "2026-11-29T10:00:00Z", verification: "failed", unreadableSnapshots: false,
+    lastAttempt: { at: "2026-11-29T09:00:00Z", outcome: "failed" }, restoreTest: null, components: [] };
+  assert.deepEqual(incidentMessageDetails(message, "backup.coverage", "en", {
+    kind: "backup.sample", facts: JSON.stringify(backup),
+  }), { ...message, body: "Home server\nPBS verification: Failed" });
+});
+
 test("incident queue retries only failed channels and writes one authorized feed entry", async (t) => {
   t.after(() => prisma.$disconnect());
   await prisma.incidentTransition.updateMany({ where: { deliveryState: "pending" }, data: { deliveryState: "suppressed" } });

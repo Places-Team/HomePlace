@@ -1,3 +1,7 @@
+import { decodeBackup } from "./backups";
+import { backupAttemptFailedAfterSnapshot } from "./backupPolicy";
+import { enEvidenceLabels, ruEvidenceLabels } from "./evidenceLabels";
+import { decodeMediaQueueEvidence } from "./mediaQueuePolicy";
 import { bytes, percent } from "../format";
 import { DOCKER_LOOP_OBSERVATION, decodeDockerEvidence } from "./dockerJournal";
 import { decodeFilesystemReading } from "./filesystems";
@@ -72,6 +76,32 @@ export function incidentMessageDetails(
     const reading = decodeFilesystemReading(facts);
     if (reading) return { ...message, body: `${message.body} · ${reading.path}` };
   }
+  const copy = ru ? ruEvidenceLabels : enEvidenceLabels;
+  if (incidentKind === "media.queue" && kind === "media.queue-observation") {
+    const reading = decodeMediaQueueEvidence(facts);
+    if (!reading) return;
+    const service = reading.service === "sonarr" ? "Sonarr" : "Radarr";
+    const status = [copy.mediaQueueStates[reading.state], reading.reason && copy.mediaQueueReasons[reading.reason]]
+      .filter(Boolean).join(" · ");
+    return { ...message, body: `${service} · ${reading.instance} · ${reading.label}\n${status}` };
+  }
+
+  if (incidentKind === "backup.coverage" && kind === "backup.sample") {
+    const reading = decodeBackup(facts);
+    if (!reading) return;
+    const details: string[] = [];
+    if (reading.snapshotState !== "fresh") details.push(copy.backupStates[reading.snapshotState]);
+    if (reading.verification === "failed") details.push(ru ? "Проверка PBS не прошла" : "PBS verification: Failed");
+    if (backupAttemptFailedAfterSnapshot(reading)) details.push(ru ? "Последняя попытка завершилась ошибкой" : "Latest backup attempt failed");
+    for (const component of reading.components) {
+      if (component.state === "missing" || component.state === "overdue") {
+        details.push(`${component.label} · ${copy.backupComponents[component.state]}`);
+      }
+    }
+    if (!details.length) details.push(copy.backupStates[reading.snapshotState]);
+    return { ...message, body: [reading.label, ...details].join("\n") };
+  }
+
   if (incidentKind === "network.http" && kind === "network.observation") {
     const reading = decodeHttpEvidence(facts);
     if (reading) {

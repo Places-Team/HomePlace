@@ -2,6 +2,7 @@ import "server-only";
 
 import { createHash, randomUUID } from "node:crypto";
 import { mediaYear, mediaYearPath } from "./mediaPagination";
+import { createRequestMetadataCache } from "./mediaRequestMetadata";
 import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
@@ -262,8 +263,11 @@ function normalizeMedia(raw: Record<string, any>): MediaCard | null {
   };
 }
 
-async function overseerrGet(path: string): Promise<Record<string, any> | null> {
-  const cfg = await overseerrConfig();
+async function overseerrGet(
+  path: string,
+  config?: NonNullable<Awaited<ReturnType<typeof overseerrConfig>>>,
+): Promise<Record<string, any> | null> {
+  const cfg = config ?? await overseerrConfig();
   if (!cfg) return null;
   try {
     const response = await fetch(`${cfg.url}/api/v1${path}`, {
@@ -754,17 +758,29 @@ function mediaServiceId(value: unknown, min = 1): number | undefined {
   if (Number.isSafeInteger(id) && id >= min) return id;
 }
 
+const readRequestMetadata = createRequestMetadataCache();
+
 export async function listMediaRequests(): Promise<MediaRequest[]> {
-  const payload = await overseerrGet("/request?take=50&skip=0&sort=added");
+  const config = await overseerrConfig();
+  if (!config) return [];
+  const payload = await overseerrGet("/request?take=50&skip=0&sort=added", config);
   const results: Record<string, any>[] = Array.isArray(payload?.results) ? payload.results : [];
   if (!results.length) return [];
 
-  const needed = ["sonarr", "radarr"] as const;
-  const servers = await Promise.all(needed.map(async (service) => {
-    const value = await overseerrGetValue(`/settings/${service}`);
-    return Array.isArray(value) ? value : Array.isArray(value?.results) ? value.results : [];
-  }));
-  const serverByKind = { tv: servers[0], movie: servers[1] };
+  const origin = createHash("sha256")
+    .update(JSON.stringify([config.url, config.apiKey]))
+    .digest("hex");
+  const serverLists = new Map<MediaKind, Promise<Record<string, any>[]>>();
+  const serversFor = (kind: MediaKind) => {
+    const existing = serverLists.get(kind);
+    if (existing) return existing;
+    const service = kind === "tv" ? "sonarr" : "radarr";
+    const list = overseerrGet(`/settings/${service}`, config).then((value) =>
+      Array.isArray(value) ? value : Array.isArray(value?.results) ? value.results : [],
+    );
+    serverLists.set(kind, list);
+    return list;
+  };
 
   return Promise.all(results.map(async (raw) => {
     const media = raw.media ?? {};
@@ -785,17 +801,31 @@ export async function listMediaRequests(): Promise<MediaRequest[]> {
     // supplies both the title and poster when TMDB is reachable.
     const tmdbId = mediaServiceId(media.tmdbId);
     if ((!title || !poster) && tmdbId) {
-      const details = await overseerrGet(`/${kind === "tv" ? "tv" : "movie"}/${tmdbId}`);
-      title ||= String(details?.title ?? details?.name ?? "").trim();
-      originalTitle ||= String(details?.originalTitle ?? details?.originalName ?? "").trim();
-      year ??= mediaYear(String(details?.releaseDate ?? details?.firstAirDate ?? "").slice(0, 4));
-      tvdbId ??= mediaServiceId(details?.externalIds?.tvdbId);
-      poster ||= tmdbImage(details?.posterPath, "w500");
+      const details = await readRequestMetadata(`${origin}:${kind}:${tmdbId}`, async () => {
+        const raw = await overseerrGet(`/${kind === "tv" ? "tv" : "movie"}/${tmdbId}`, config);
+        if (!raw) return null;
+
+        const title = String(raw.title ?? raw.name ?? "").trim().slice(0, 500);
+        const poster = tmdbImage(typeof raw.posterPath === "string" ? raw.posterPath.slice(0, 250) : null, "w500");
+        if (!title && !poster) return null;
+        return {
+          title,
+          poster,
+          originalTitle: String(raw.originalTitle ?? raw.originalName ?? "").trim().slice(0, 500),
+          year: mediaYear(String(raw.releaseDate ?? raw.firstAirDate ?? "").slice(0, 4)),
+          tvdbId: mediaServiceId(raw.externalIds?.tvdbId),
+        };
+      });
+      title ||= details?.title ?? "";
+      originalTitle ||= details?.originalTitle ?? "";
+      year ??= details?.year;
+      tvdbId ??= details?.tvdbId;
+      poster ||= details?.poster;
     }
 
     // Sonarr and Radarr also know tracked titles locally when TMDB is offline.
     if (!title && externalServiceId) {
-      const choices: Record<string, any>[] = serverByKind[kind];
+      const choices = await serversFor(kind);
       const server = choices.find((item) => Number(item.id) === serverId) ??
         choices.find((item) => item.isDefault) ?? choices[0];
       const base = server && servarrBase(server);

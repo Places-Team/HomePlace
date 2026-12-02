@@ -59,7 +59,7 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
       const link = `/monitoring/incidents/${encodeURIComponent(incidentId)}`;
       const observation = await prisma.monitorObservation.findUnique({
         where: { sourceId_eventId: { sourceId: incident.sourceId, eventId } },
-        select: { resourceId: true, kind: true, facts: true },
+        select: { sourceId: true, resourceId: true, kind: true, facts: true },
       });
       const evidence = observation?.resourceId === incident.resourceId ? observation : null;
       await prisma.$transaction(recipients.map(user => {

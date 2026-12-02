@@ -11,12 +11,14 @@ import { HOST_BOOT_KIND, decodeHostBoot } from "./hostBootEvidence";
 import { decodeHostPressure, pressureSignalForKind } from "./hostPressurePolicy";
 import { decodeHttpEvidence } from "./httpJournal";
 
+import { isDiskErrorEvent } from "./observations";
 import { decodeSmartReading } from "./smartHistory";
 import { SOURCE_HEARTBEAT_KIND, decodeSourceHeartbeat } from "./sourceHeartbeat";
 import { THIN_POOL_SAMPLE, decodeThinPool, thinPoolKinds } from "./thinPoolPolicy";
 
 type Message = { title: string; body: string };
-type Evidence = { kind: string; facts: string; resourceId?: string };
+type Evidence = { kind: string; facts: string; sourceId?: string; resourceId?: string };
+const resourceIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 // Use only validated fields from the observation that triggered this alert.
 export function incidentMessageDetails(
@@ -83,6 +85,17 @@ export function incidentMessageDetails(
     if (reading) return { ...message, body: `${message.body} · ${reading.path}` };
   }
   const copy = ru ? ruEvidenceLabels : enEvidenceLabels;
+  const diskLinkTransition = incidentKind === "disk.link" && (kind === "disk.link-lost" || kind === "disk.link-recovered")
+    ? kind : null;
+  if (diskLinkTransition || (incidentKind === kind && isDiskErrorEvent(kind))) {
+    const { resourceId, sourceId } = observation;
+    if (!resourceId || !resourceIdPattern.test(resourceId)) return;
+    const source = sourceId && resourceIdPattern.test(sourceId) ? sourceId : undefined;
+    return {
+      title: diskLinkTransition ? copy.diskLinkStates[diskLinkTransition] : message.title,
+      body: [resourceId, source].filter(Boolean).join(" · "),
+    };
+  }
   if (incidentKind === "disk.smart" && kind === "disk.smart-reading") {
     const reading = decodeSmartReading(facts);
     if (!reading) return;
@@ -102,7 +115,7 @@ export function incidentMessageDetails(
   if (incidentKind === SOURCE_HEARTBEAT_KIND && kind === SOURCE_HEARTBEAT_KIND) {
     const heartbeat = decodeSourceHeartbeat(facts);
     const source = observation.resourceId;
-    if (!heartbeat || !source || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(source)) return;
+    if (!heartbeat || !source || !resourceIdPattern.test(source)) return;
     const title = heartbeat.status === "missing"
       ? ru ? "Сборщик перестал отправлять данные" : "Collector stopped reporting"
       : ru ? "Сборщик снова отправляет данные" : "Collector is reporting again";
@@ -159,8 +172,8 @@ export function incidentMessageDetails(
   if (incidentKind === "network.http" && kind === "network.observation") {
     const reading = decodeHttpEvidence(facts);
     if (reading) {
-      const result = reading.status ? `HTTP ${reading.status}` : undefined;
-      return { ...message, body: [message.body, reading.label, result].filter(Boolean).join(" · ") };
+      const statusCode = reading.status ? `HTTP ${reading.status}` : undefined;
+      return { ...message, body: [reading.label, copy.httpStates[reading.kind], statusCode].filter(Boolean).join(" · ") };
     }
   }
 }

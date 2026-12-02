@@ -1281,3 +1281,37 @@ test("collector notifications identify the source and its last successful report
     body: "nas-kernel\nПоследний отчёт · 2026-09-13 04:12 UTC",
   });
 });
+
+test("network alerts distinguish DNS, gateway failures and a responding service", () => {
+  const evidence = (kind: string, status?: number) => ({
+    kind: "network.observation",
+    facts: JSON.stringify({ label: "Media library", kind, status }),
+  });
+  const opened = { title: "Incident opened", body: "Open the HomePlace incident journal for details" };
+  assert.deepEqual(incidentMessageDetails(opened, "network.http", "en", evidence("dns")), {
+    title: "Incident opened", body: "Media library · DNS lookup failed",
+  });
+  assert.deepEqual(incidentMessageDetails(opened, "network.http", "en", evidence("http-gateway", 502)), {
+    title: "Incident opened", body: "Media library · Gateway or proxy error · HTTP 502",
+  });
+  const recovered = { ...opened, title: "Incident recovered" };
+  assert.deepEqual(incidentMessageDetails(recovered, "network.http", "en", evidence("http-response", 204)), {
+    title: "Incident recovered", body: "Media library · HTTP response · HTTP 204",
+  });
+});
+
+test("disk alerts show the observed connection state and affected resource", () => {
+  const context = { sourceId: "nas-kernel", resourceId: "vault-disk", facts: "{}" };
+  const lost = { title: "Incident opened", body: "Disk connection" };
+  assert.deepEqual(incidentMessageDetails(lost, "disk.link", "en", { ...context, kind: "disk.link-lost" }), {
+    title: "SATA connection lost", body: "vault-disk · nas-kernel",
+  });
+  assert.deepEqual(incidentMessageDetails(lost, "disk.link", "ru", { ...context, kind: "disk.link-recovered" }), {
+    title: "Связь SATA восстановлена", body: "vault-disk · nas-kernel",
+  });
+  const writeError = { title: "Disk write error", body: "Open the HomePlace incident journal for details" };
+  assert.deepEqual(incidentMessageDetails(writeError, "disk.write-error", "en", { ...context, kind: "disk.write-error" }), {
+    title: "Disk write error", body: "vault-disk · nas-kernel",
+  });
+  assert.equal(incidentMessageDetails(lost, "disk.link", "en", { ...context, kind: "disk.link-lost", resourceId: "invalid/resource" }), undefined);
+});

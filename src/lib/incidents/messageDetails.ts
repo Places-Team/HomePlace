@@ -1,3 +1,4 @@
+import { decodeAvailability } from "./availability";
 import { decodeBackup } from "./backups";
 import { backupAttemptFailedAfterSnapshot } from "./backupPolicy";
 import { enEvidenceLabels, ruEvidenceLabels } from "./evidenceLabels";
@@ -6,8 +7,11 @@ import { bytes, percent } from "../format";
 import { DOCKER_LOOP_OBSERVATION, decodeDockerEvidence } from "./dockerJournal";
 import { decodeFilesystemReading } from "./filesystems";
 import { evaluateFilesystem } from "./hostSources";
+import { HOST_BOOT_KIND, decodeHostBoot } from "./hostBootEvidence";
 import { decodeHostPressure, pressureSignalForKind } from "./hostPressurePolicy";
 import { decodeHttpEvidence } from "./httpJournal";
+
+import { THIN_POOL_SAMPLE, decodeThinPool, thinPoolKinds } from "./thinPoolPolicy";
 
 type Message = { title: string; body: string };
 type Evidence = { kind: string; facts: string };
@@ -77,6 +81,28 @@ export function incidentMessageDetails(
     if (reading) return { ...message, body: `${message.body} · ${reading.path}` };
   }
   const copy = ru ? ruEvidenceLabels : enEvidenceLabels;
+  if (incidentKind === HOST_BOOT_KIND && kind === HOST_BOOT_KIND) {
+    const boot = decodeHostBoot(facts);
+    if (boot) return { ...message, body: boot.label };
+  }
+  if (incidentKind.startsWith("availability.") && kind === "availability.sample") {
+    const reading = decodeAvailability(facts);
+    if (!reading || incidentKind !== `availability.${reading.target}`) return;
+    const node = reading.target === "guest" && reading.node ? [reading.node] : [];
+    return { ...message, body: [message.body, reading.label, ...node, copy.availabilityStates[reading.status]].join(" · ") };
+  }
+  for (const dimension of ["data", "metadata"] as const) {
+    if (incidentKind !== thinPoolKinds[dimension] || kind !== `${THIN_POOL_SAMPLE}:${dimension}`) continue;
+    const pool = decodeThinPool(facts);
+    const value = pool?.[dimension];
+    if (!pool || !value) return;
+    const usage = percent(value.used / value.total * 100, 1);
+    const measure = dimension === "metadata"
+      ? ru ? "Метаданные" : "Metadata"
+      : ru ? "Данные" : "Data";
+    return { ...message, body: `${pool.label}\n${measure} · ${usage} · ${bytes(value.used)} / ${bytes(value.total)}` };
+  }
+
   if (incidentKind === "media.queue" && kind === "media.queue-observation") {
     const reading = decodeMediaQueueEvidence(facts);
     if (!reading) return;

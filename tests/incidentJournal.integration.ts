@@ -1220,3 +1220,31 @@ test("Docker restart notifications include the container and host on Windows and
     assert.equal(payload?.url, `/monitoring/incidents/${incident.id}`);
   }
 });
+
+test("Infrastructure alerts identify the rebooted host, unavailable service and storage pool usage", () => {
+  const availability = { kind: "availability.sample", facts: JSON.stringify({
+    target: "docker-api", label: "Home NAS", status: "access-denied",
+  }) };
+  const alert = { title: "Incident opened", body: "Docker API" };
+  assert.deepEqual(incidentMessageDetails(alert, "availability.docker-api", "en", availability), {
+    title: "Incident opened", body: "Docker API · Home NAS · Access denied",
+  });
+  assert.equal(incidentMessageDetails(alert, "availability.node", "en", availability), undefined);
+
+  const boot = { kind: "host.boot", facts: JSON.stringify({
+    label: "storage-vm", seenAt: 1_800_000_060_000, bootAt: 1_800_000_000_000,
+  }) };
+  assert.deepEqual(incidentMessageDetails({ title: "Хост Linux перезагрузился", body: "Подробности в журнале HomePlace" },
+    "host.boot", "ru", boot), { title: "Хост Linux перезагрузился", body: "storage-vm" });
+
+  const pool = { kind: "storage.thin-pool-sample:metadata", facts: JSON.stringify({
+    resourceId: "thin-pool:" + "a".repeat(32), label: "pve · storage/pool",
+    data: { used: 40 * 1024 ** 3, total: 100 * 1024 ** 3 },
+    metadata: { used: 9 * 1024 ** 3, total: 10 * 1024 ** 3 },
+  }) };
+  const poolAlert = { title: "Incident opened", body: "Thin pool metadata space is low" };
+  assert.deepEqual(incidentMessageDetails(poolAlert, "storage.thin-pool-metadata", "en", pool), {
+    title: poolAlert.title, body: "pve · storage/pool\nMetadata · 90.0% · 9.0 GiB / 10.0 GiB",
+  });
+  assert.equal(incidentMessageDetails(poolAlert, "storage.thin-pool-data", "en", pool), undefined);
+});

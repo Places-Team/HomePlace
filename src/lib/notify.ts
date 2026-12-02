@@ -159,7 +159,8 @@ export type Notification = {
   channels?: ("push" | "link" | "telegram" | "ntfy" | "webhook" | "email")[];
   title: string;
   body: string;
-  telegramMessage?: { title: string; body: string };
+  /** Validated incident details for push, Link and Telegram. */
+  detailedMessage?: { title: string; body: string };
   /** Local destination opened when a browser or Link alert is selected. */
   url?: string;
   /** info | warn | error — decides the ntfy priority and the webhook field. */
@@ -205,6 +206,9 @@ export async function notifyPolicy(): Promise<NotifyPolicy> {
 
 /** Send to every configured route. Never throws — a notifier that can take the
  *  monitor down with it is worse than a missed message. */
+// Leave room for metadata and encryption in the web push payload.
+const MAX_DEVICE_DETAIL_LENGTH = 1000;
+
 export async function notify(message: Notification): Promise<DeliveryResult> {
   const channel = (name: NonNullable<Notification["channels"]>[number]) => !message.channels || message.channels.includes(name);
   const result: DeliveryResult = { push: 0, link: 0, telegram: false, ntfy: false, webhook: false, email: false, quiet: false, suppressed: false };
@@ -231,8 +235,15 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
 
   const recipients = message.recipientUserIds ?? await alertRecipients();
   const retryChannels: NonNullable<DeliveryResult["retryChannels"]> = [];
+  const deliveryCopy = message.detailedMessage ?? message;
+  const deviceBody = message.detailedMessage && deliveryCopy.body.length > MAX_DEVICE_DETAIL_LENGTH
+    ? `${deliveryCopy.body.slice(0, MAX_DEVICE_DETAIL_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, "")}…`
+    : deliveryCopy.body;
+  const devicePayload = {
+    title: deliveryCopy.title, body: deviceBody, url: targetUrl, tag: message.tag, urgent: message.urgent,
+  };
   if (channel("push") && recipients.length) jobs.push(
-    sendPush(recipients, { title: message.title, body: message.body, url: targetUrl, tag: message.tag, urgent: message.urgent })
+    sendPush(recipients, devicePayload)
       .then((r) => {
         result.push = r.sent;
         if (r.sent === 0 && r.failed > 0) retryChannels.push("push");
@@ -240,7 +251,7 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
       .catch(() => { retryChannels.push("push"); })
   );
   jobs.push(
-    (channel("link") ? queueLinkNotifications(recipients, { title: message.title, body: message.body, url: targetUrl, tag: message.tag, urgent: message.urgent }) : Promise.resolve(0))
+    (channel("link") ? queueLinkNotifications(recipients, devicePayload) : Promise.resolve(0))
       .then((queued) => {
         result.link = queued;
       })
@@ -260,9 +271,8 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
         }
       } catch { /* Invalid app URL. */ }
     }
-    const telegramMessage = message.telegramMessage ?? message;
     jobs.push(
-      sendTelegram(`<b>${escapeHtml(telegramMessage.title)}</b>\n${escapeHtml(telegramMessage.body)}${destination}`)
+      sendTelegram(`<b>${escapeHtml(deliveryCopy.title)}</b>\n${escapeHtml(deliveryCopy.body)}${destination}`)
         .then((r) => {
           result.telegram = r.ok;
           if (!r.ok) retryChannels.push("telegram");

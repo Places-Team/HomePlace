@@ -74,7 +74,7 @@ export async function dispatchIncidentTransitions(now: Date, send = notify) {
       const message = incidentMessage(kind, locale, incident.kind);
       const result = await send({
         ...message,
-        telegramMessage: channels.includes("telegram") ? incidentMessageDetails(message, incident.kind, locale, evidence) : undefined,
+        detailedMessage: incidentMessageDetails(message, incident.kind, locale, evidence),
         url: link, tag: `incident:${incidentId}`, type: docker ? "container" : "incident", severity, urgent: severity === "error",
         channels, recipientUserIds: recipients.map(user => user.id),
       });

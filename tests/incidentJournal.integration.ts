@@ -16,7 +16,8 @@ import { collectBackups } from "../src/lib/incidents/collectBackups";
 import { listBackupReadings } from "../src/lib/incidents/backups";
 import { incidentMessageDetails } from "../src/lib/incidents/messageDetails";
 import { dispatchIncidentTransitions } from "../src/lib/incidents/dispatch";
-import type { DeliveryResult, Notification } from "../src/lib/notify";
+import { notify, type DeliveryResult, type Notification } from "../src/lib/notify";
+import { parseLinkNotificationPayload } from "../src/lib/linkNotificationQueue";
 import { monitoringSummary } from "../src/lib/linkMobile";
 import { notificationFeed, unreadFor } from "../src/lib/notifications";
 import { readSmartHistory, SMART_SOURCE } from "../src/lib/incidents/smartHistory";
@@ -912,7 +913,7 @@ test("PBS collection preserves a coverage incident across permission loss and cl
   assert.equal((await listIncidents({ sourceId: "internal:pbs", state: "recovered" }))[0].id, active.id);
 });
 
-test("Telegram distinguishes Docker replacements and reports measured disk latency", () => {
+test("Notification details distinguish Docker replacements and reports measured disk latency", () => {
   const generic = { title: "Restart detected", body: "Docker" };
   const docker = { label: "media-web", host: "Server", status: "replaced" };
   assert.deepEqual(incidentMessageDetails(generic, "docker.restart", "en", {
@@ -979,7 +980,7 @@ test("incident queue retries only failed channels and writes one authorized feed
   await dispatchIncidentTransitions(when, send);
   await dispatchIncidentTransitions(when, send);
   assert.equal(sendCalls.length, 1);
-  assert.match(sendCalls[0].telegramMessage?.body ?? "", /10\.0 GiB/);
+  assert.match(sendCalls[0].detailedMessage?.body ?? "", /10\.0 GiB/);
   assert.doesNotMatch(sendCalls[0].body, /10\.0 GiB/);
   assert.deepEqual(sendCalls[0].recipientUserIds, ["incident-admin"]);
   const afterRetry = new Date(when.getTime() + 31_000);
@@ -1024,7 +1025,7 @@ test("incident queue retries only failed channels and writes one authorized feed
   await dispatchIncidentTransitions(recovery, send);
   assert.equal(sendCalls[3].severity, "info");
   assert.equal(sendCalls[3].url, sendCalls[0].url);
-  const recoveryText = sendCalls[3].telegramMessage?.body ?? "";
+  const recoveryText = sendCalls[3].detailedMessage?.body ?? "";
   assert.match(recoveryText, /50\.0 GiB/);
   assert.doesNotMatch(recoveryText, /10\.0 GiB/);
 
@@ -1178,4 +1179,44 @@ test("mount coverage reports unlinked readings and configured mounts without sam
   assert.equal(coverage.invalid, false);
   assert.equal(diskMountCoverage(mounts, "{").invalid, true);
   assert.deepEqual(diskMountCoverage(mounts, undefined).unlinked, mounts.slice(1));
+});
+
+test("Docker restart notifications include the container and host on Windows and macOS", async (t) => {
+  t.after(() => prisma.$disconnect());
+  const now = new Date();
+  const user = await prisma.user.create({
+    data: { login: "desktop-alert-admin", name: "Desktop Alert Admin", role: "admin", locale: "en" },
+  });
+  const capabilities = JSON.stringify([{ name: "notification.receive", version: 1, constraints: {} }]);
+  const devices = await Promise.all(["windows", "macos"].map(platform => prisma.linkDevice.create({
+    data: {
+      userId: user.id, name: platform, platform, platformVersion: "1", appVersion: "1",
+      publicKey: "", credentialHash: `desktop-alert-${platform}`,
+      capabilities, approvedCapabilities: capabilities,
+    },
+  })));
+  const container = {
+    id: "desktop-alert-container", name: "media-worker", hostKey: "nas",
+    hostLabel: "Home NAS", state: "running", health: "healthy",
+  };
+  await recordDockerPoll([{ ...container, status: "Up 3 hours" }], new Date(now.getTime() - 60_000));
+  await recordDockerPoll([{ ...container, status: "Up 5 seconds" }], now);
+  const resourceId = `container:${createHash("sha256").update(JSON.stringify([container.hostKey, container.name])).digest("hex").slice(0, 24)}`;
+  const [incident] = await listIncidents({ sourceId: DOCKER_SOURCE, resourceId });
+
+  await dispatchIncidentTransitions(now, async message => {
+    if (message.url !== `/monitoring/incidents/${incident.id}`) throw new Error("Unrelated notification");
+    return notify({ ...message, channels: ["link"], respectQuietHours: false });
+  });
+
+  for (const device of devices) {
+    const rows = await prisma.linkDeviceEvent.findMany({
+      where: { deviceId: device.id, kind: "notification.deliver" },
+    });
+    assert.equal(rows.length, 1, device.platform);
+    const payload = parseLinkNotificationPayload(rows[0].payload);
+    assert.match(payload?.title ?? "", /^(Container restarted|Контейнер перезапустился)$/);
+    assert.equal(payload?.body, "media-worker · Home NAS");
+    assert.equal(payload?.url, `/monitoring/incidents/${incident.id}`);
+  }
 });

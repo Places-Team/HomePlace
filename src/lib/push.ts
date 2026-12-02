@@ -48,7 +48,7 @@ async function configure(): Promise<void> {
   webpush.setVapidDetails("mailto:homeplace@localhost", keys.publicKey, keys.privateKey);
 }
 
-export type PushMessage = { title: string; body: string; url?: string; tag?: string; urgent?: boolean };
+export type PushMessage = { title: string; body: string; url?: string; tag?: string; urgent?: boolean; reviewLabel?: string };
 
 /**
  * Send to every browser subscribed for these users.

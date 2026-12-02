@@ -15,11 +15,12 @@ type WindowClient = {
   focus: () => Promise<unknown>;
 };
 
-async function click(notificationUrl: string, windows: WindowClient[]) {
+async function click(notificationUrl: string, windows: WindowClient[], action = "", request?: typeof fetch) {
   const calls: string[] = [];
   let listener: ((event: unknown) => void) | undefined;
   runInNewContext(worker, {
     URL,
+    fetch: request,
     self: {
       location: { origin },
       addEventListener(name: string, callback: (event: unknown) => void) {
@@ -34,6 +35,7 @@ async function click(notificationUrl: string, windows: WindowClient[]) {
   assert.ok(listener);
   let lifetime: Promise<unknown> | undefined;
   listener({
+    action,
     notification: { data: { url: notificationUrl }, close() {} },
     waitUntil(task: Promise<unknown>) { lifetime = task; },
   });
@@ -90,4 +92,19 @@ test("notification clicks accept only local paths", async () => {
   for (const url of ["https://evil.example/", "//evil.example/", "/\\evil.example/", "/\\[invalid"]) {
     assert.deepEqual(await click(url, []), [`${origin}/`]);
   }
+});
+
+test("mark as seen sends one authenticated POST without opening a window", async () => {
+  const calls: unknown[] = [];
+  const request: typeof fetch = async (url, options) => {
+    calls.push([url, options?.method, options?.credentials]);
+    return new Response(null, { status: 204 });
+  };
+  assert.deepEqual(await click(incidentPath, [], "mark-seen", request), []);
+  assert.deepEqual(calls, [[`${origin}/api/monitoring/incidents/${incident}/seen`, "POST", "same-origin"]]);
+});
+
+test("mark as seen opens the incident when the session has expired", async () => {
+  const request: typeof fetch = async () => new Response(null, { status: 401 });
+  assert.deepEqual(await click(incidentPath, [], "mark-seen", request), [signIn]);
 });

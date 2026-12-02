@@ -46,6 +46,10 @@ self.addEventListener("push", (event) => {
     payload = { title: "HomePlace", body: event.data.text() };
   }
 
+  const target = notificationDestination(payload.url);
+  const actions = incidentId(target) && typeof payload.reviewLabel === "string" && payload.reviewLabel
+    ? [{ action: "mark-seen", title: payload.reviewLabel }]
+    : [];
   event.waitUntil(
     self.registration.showNotification(payload.title || "HomePlace", {
       body: payload.body || "",
@@ -55,7 +59,8 @@ self.addEventListener("push", (event) => {
       // flapping should not stack up ten identical lines.
       tag: payload.tag || "homeplace",
       requireInteraction: payload.urgent === true,
-      data: { url: payload.url || "/" },
+      actions,
+      data: { url: target.pathname + target.search + target.hash },
     })
   );
 });
@@ -71,9 +76,13 @@ function notificationDestination(value) {
   }
 }
 
+function incidentId(target) {
+  return /^\/monitoring\/incidents\/([a-z0-9]{12,64})$/.exec(target.pathname)?.[1];
+}
+
 async function openNotificationDestination(target) {
-  const incident = /^\/monitoring\/incidents\/([a-z0-9]{12,64})$/.exec(target.pathname);
-  const entry = incident ? new URL(`/login?incident=${incident[1]}`, target).href : target.href;
+  const incident = incidentId(target);
+  const entry = incident ? new URL(`/login?incident=${incident}`, target).href : target.href;
   const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   const exact = windows.find(client => client.url === target.href || client.url === entry);
   if (exact) {
@@ -92,9 +101,21 @@ async function openNotificationDestination(target) {
   return self.clients.openWindow(entry);
 }
 
+async function handleNotificationClick(target, action) {
+  const incident = incidentId(target);
+  if (action === "mark-seen" && incident) {
+    try {
+      const endpoint = new URL(`/api/monitoring/incidents/${incident}/seen`, target);
+      const response = await fetch(endpoint.href, { method: "POST", credentials: "same-origin", redirect: "error" });
+      if (response.status === 204) return;
+    } catch { /* Let the user review the incident in HomePlace. */ }
+  }
+  return openNotificationDestination(target);
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(openNotificationDestination(notificationDestination(event.notification.data?.url)));
+  event.waitUntil(handleNotificationClick(notificationDestination(event.notification.data?.url), event.action));
 });
 
 self.addEventListener("fetch", (event) => {

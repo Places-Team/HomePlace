@@ -242,8 +242,10 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
   const devicePayload = {
     title: deliveryCopy.title, body: deviceBody, url: targetUrl, tag: message.tag, urgent: message.urgent,
   };
+  const incident = /^\/monitoring\/incidents\/([a-z0-9]{12,64})$/.exec(targetUrl);
+  const reviewLabel = incident ? (settings.defaultLocale() === "ru" ? "Отметить просмотренным" : "Mark as seen") : undefined;
   if (channel("push") && recipients.length) jobs.push(
-    sendPush(recipients, devicePayload)
+    sendPush(recipients, { ...devicePayload, reviewLabel })
       .then((r) => {
         result.push = r.sent;
         if (r.sent === 0 && r.failed > 0) retryChannels.push("push");
@@ -260,7 +262,6 @@ export async function notify(message: Notification): Promise<DeliveryResult> {
 
   if (channel("telegram") && telegram?.enabled && !message.skipTelegram) {
     let destination = "";
-    const incident = /^\/monitoring\/incidents\/([a-z0-9]{12,64})$/.exec(targetUrl);
     if (incident) {
       try {
         const url = new URL("/login", appUrl());

@@ -1,22 +1,15 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireRole } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { markSeen, refreshIncidentViews } from "@/lib/incidents/review";
 
 import { validIncidentId } from "@/lib/incidents/reviewPath";
-
-function refresh(id: string) {
-  revalidatePath("/monitoring");
-  revalidatePath("/monitoring/incidents");
-  revalidatePath(`/monitoring/incidents/${id}`);
-}
 
 export async function markIncidentSeen(id: string): Promise<void> {
   await requireRole("admin");
   if (!validIncidentId(id)) return;
-  await prisma.infrastructureIncident.updateMany({ where: { id, seenAt: null }, data: { seenAt: new Date() } });
-  refresh(id);
+  await markSeen(id);
 }
 
 export async function muteIncident(id: string, enabled: boolean): Promise<void> {
@@ -28,5 +21,5 @@ export async function muteIncident(id: string, enabled: boolean): Promise<void> 
       where: { incidentId: id, deliveryState: "pending" }, data: { deliveryState: "suppressed" },
     });
   });
-  refresh(id);
+  refreshIncidentViews(id);
 }

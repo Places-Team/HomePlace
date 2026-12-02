@@ -60,21 +60,41 @@ self.addEventListener("push", (event) => {
   );
 });
 
+function notificationDestination(value) {
+  const home = new URL("/", self.location.origin);
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return home;
+  try {
+    const target = new URL(value, home);
+    return target.origin === home.origin ? target : home;
+  } catch {
+    return home;
+  }
+}
+
+async function openNotificationDestination(target) {
+  const incident = /^\/monitoring\/incidents\/([a-z0-9]{12,64})$/.exec(target.pathname);
+  const entry = incident ? new URL(`/login?incident=${incident[1]}`, target).href : target.href;
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const exact = windows.find(client => client.url === target.href || client.url === entry);
+  if (exact) {
+    try {
+      return await exact.focus();
+    } catch { /* The window may have closed. */ }
+  }
+
+  for (const client of windows) {
+    if (client === exact) continue;
+    try {
+      const navigated = await client.navigate(entry);
+      if (navigated) return await navigated.focus();
+    } catch { /* Try the next window, then open a new one. */ }
+  }
+  return self.clients.openWindow(entry);
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = event.notification.data?.url || "/";
-
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if ("focus" in client) {
-          client.navigate(target);
-          return client.focus();
-        }
-      }
-      return self.clients.openWindow(target);
-    })
-  );
+  event.waitUntil(openNotificationDestination(notificationDestination(event.notification.data?.url)));
 });
 
 self.addEventListener("fetch", (event) => {

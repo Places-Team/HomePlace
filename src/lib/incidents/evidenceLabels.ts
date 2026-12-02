@@ -1,4 +1,5 @@
 export const enEvidenceLabels = {
+  mountMatched: "Mounted", mountMissing: "Mount missing", mountMismatch: "Wrong filesystem", backing: "Backing mount",
   httpStates: { "http-response": "HTTP response", "http-auth": "Authorization response", "http-client": "HTTP client error", "http-gateway": "Gateway or proxy error",
     "http-server": "HTTP server error", "missing-address": "No address", dns: "DNS lookup failed", timeout: "Request timed out", tls: "TLS error",
     "connection-refused": "Connection refused", connection: "Connection failed", unknown: "Unknown request failure" },
@@ -14,6 +15,7 @@ export const enEvidenceLabels = {
 };
 
 export const ruEvidenceLabels = {
+  mountMatched: "Смонтировано", mountMissing: "Диск не смонтирован", mountMismatch: "Смонтирован другой диск", backing: "Фактическая точка монтирования",
   httpStates: { "http-response": "Ответ HTTP", "http-auth": "Ответ авторизации", "http-client": "Ошибка запроса HTTP", "http-gateway": "Ошибка шлюза или прокси",
     "http-server": "Ошибка сервера HTTP", "missing-address": "Нет адреса", dns: "Ошибка DNS", timeout: "Время ожидания истекло", tls: "Ошибка TLS",
     "connection-refused": "Соединение отклонено", connection: "Ошибка соединения", unknown: "Неизвестная ошибка запроса" },

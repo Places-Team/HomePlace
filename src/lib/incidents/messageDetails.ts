@@ -11,7 +11,7 @@ import { HOST_BOOT_KIND, decodeHostBoot } from "./hostBootEvidence";
 import { decodeHostPressure, pressureSignalForKind } from "./hostPressurePolicy";
 import { decodeHttpEvidence } from "./httpJournal";
 
-import { isDiskErrorEvent } from "./observations";
+import { isDiskErrorEvent, isOomEvent } from "./observations";
 import { decodeSmartReading } from "./smartHistory";
 import { SOURCE_HEARTBEAT_KIND, decodeSourceHeartbeat } from "./sourceHeartbeat";
 import { THIN_POOL_SAMPLE, decodeThinPool, thinPoolKinds } from "./thinPoolPolicy";
@@ -29,7 +29,8 @@ export function incidentMessageDetails(
 ): Message | undefined {
   if (!observation) return;
   const ru = locale === "ru";
-  const { kind, facts } = observation;
+  const { kind, facts, sourceId } = observation;
+  const source = sourceId && resourceIdPattern.test(sourceId) ? sourceId : undefined;
 
   if (incidentKind.startsWith("docker.") && (kind === "docker.observation" || kind === DOCKER_LOOP_OBSERVATION)) {
     const reading = decodeDockerEvidence(facts);
@@ -80,17 +81,29 @@ export function incidentMessageDetails(
     return { ...message, body: `${message.body}\n${details.join("\n")}` };
   }
 
+  const copy = ru ? ruEvidenceLabels : enEvidenceLabels;
   if (incidentKind === "filesystem.mount" && kind === "filesystem.sample") {
     const reading = decodeFilesystemReading(facts);
-    if (reading) return { ...message, body: `${message.body} · ${reading.path}` };
+    if (!reading || reading.mountState === "unknown") return;
+    const titles = {
+      matched: ru ? "Точка монтирования восстановлена" : "Mount restored",
+      missing: copy.mountMissing,
+      mismatch: copy.mountMismatch,
+    };
+    const details = [[reading.path, source].filter(Boolean).join(" · ")];
+    if (reading.backingMount && reading.backingMount !== reading.path) {
+      details.push(`${copy.backing} · ${reading.backingMount}`);
+    }
+    return { title: titles[reading.mountState], body: details.join("\n") };
   }
-  const copy = ru ? ruEvidenceLabels : enEvidenceLabels;
+  if (source && incidentKind === kind && isOomEvent(kind)) {
+    return { ...message, body: `${source}\n${message.body}` };
+  }
   const diskLinkTransition = incidentKind === "disk.link" && (kind === "disk.link-lost" || kind === "disk.link-recovered")
     ? kind : null;
   if (diskLinkTransition || (incidentKind === kind && isDiskErrorEvent(kind))) {
-    const { resourceId, sourceId } = observation;
+    const { resourceId } = observation;
     if (!resourceId || !resourceIdPattern.test(resourceId)) return;
-    const source = sourceId && resourceIdPattern.test(sourceId) ? sourceId : undefined;
     return {
       title: diskLinkTransition ? copy.diskLinkStates[diskLinkTransition] : message.title,
       body: [resourceId, source].filter(Boolean).join(" · "),

@@ -1080,6 +1080,7 @@ test("fresh OOMs notify once per source and kind within five minutes", async (t)
   assert.deepEqual(sent.map(item => item.urgent), [true, false]);
   assert.notEqual(sent[0].title, sent[1].title);
   assert.deepEqual(sent[0].channels, ["push", "link", "telegram"]);
+  assert.ok(sent.every(item => item.detailedMessage?.body.startsWith(`${sourceId}\n`)));
   const feed = await notificationFeed("oom-admin", true);
   assert.ok(feed.items.some(item => item.url === sent[0].url));
   assert.ok(!(await notificationFeed("oom-viewer")).items.some(item => item.url === sent[0].url));
@@ -1314,4 +1315,27 @@ test("disk alerts show the observed connection state and affected resource", () 
     title: "Disk write error", body: "vault-disk · nas-kernel",
   });
   assert.equal(incidentMessageDetails(lost, "disk.link", "en", { ...context, kind: "disk.link-lost", resourceId: "invalid/resource" }), undefined);
+});
+
+test("mount notifications distinguish a missing mount, a wrong filesystem and recovery", () => {
+  const reading: FilesystemReading = {
+    path: "/vault", mountState: "missing", backingMount: "/", totalBytes: null,
+    availableBytes: null, totalInodes: null, availableInodes: null, warnAvailableBytes: 1024 ** 3,
+    warnUsedPercent: 90, dependents: [], startupDependents: [],
+  };
+  const evidence = (sample: FilesystemReading) => ({
+    kind: "filesystem.sample", sourceId: "nas-kernel", facts: JSON.stringify(sample),
+  });
+  const alert = { title: "Incident opened", body: "Disk mount" };
+  assert.deepEqual(incidentMessageDetails(alert, "filesystem.mount", "en", evidence(reading)), {
+    title: "Mount missing", body: "/vault · nas-kernel\nBacking mount · /",
+  });
+  assert.deepEqual(incidentMessageDetails(alert, "filesystem.mount", "en",
+    evidence({ ...reading, mountState: "mismatch", backingMount: "/vault" })), {
+    title: "Wrong filesystem", body: "/vault · nas-kernel",
+  });
+  assert.deepEqual(incidentMessageDetails({ ...alert, title: "Incident recovered" }, "filesystem.mount", "ru",
+    evidence({ ...reading, mountState: "matched", backingMount: "/vault" })), {
+    title: "Точка монтирования восстановлена", body: "/vault · nas-kernel",
+  });
 });

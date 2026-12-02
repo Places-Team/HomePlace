@@ -1248,3 +1248,36 @@ test("Infrastructure alerts identify the rebooted host, unavailable service and 
   });
   assert.equal(incidentMessageDetails(poolAlert, "storage.thin-pool-data", "en", pool), undefined);
 });
+
+test("SMART notifications show the measured disk evidence and preserve zero counters", () => {
+  const reading = {
+    node: "pve", label: "Vault SSD", verdict: "passed", selfTest: "unknown",
+    reallocated: null, pending: 0, uncorrectable: null, interfaceErrors: 4, mediaErrors: null,
+    errorLogEntries: null, temperature: 38, wearPercent: 92,
+  };
+  const alert = { title: "Incident opened", body: "SMART" };
+  const observation = { kind: "disk.smart-reading", facts: JSON.stringify(reading) };
+  assert.deepEqual(incidentMessageDetails(alert, "disk.smart", "en", observation), {
+    title: "Incident opened",
+    body: "Vault SSD · pve\nPending sectors 0 · Interface errors 4 · NVMe endurance used 92%\nSMART · Passed",
+  });
+  const invalid = { ...observation, facts: JSON.stringify({ ...reading, label: "https://host/?token=secret" }) };
+  assert.equal(incidentMessageDetails(alert, "disk.smart", "en", invalid), undefined);
+});
+
+test("collector notifications identify the source and its last successful report", () => {
+  const message = { title: "Incident opened", body: "Linux collector data delivery" };
+  const evidence = {
+    resourceId: "nas-kernel", kind: "source.heartbeat",
+    facts: JSON.stringify({ status: "missing", lastSuccessAt: "2026-09-13T04:05:00Z" }),
+  };
+  assert.deepEqual(incidentMessageDetails(message, "source.heartbeat", "en", evidence), {
+    title: "Collector stopped reporting",
+    body: "nas-kernel\nLast report · 2026-09-13 04:05 UTC",
+  });
+  const restored = { ...evidence, facts: JSON.stringify({ status: "receiving", lastSuccessAt: "2026-09-13T04:12:00Z" }) };
+  assert.deepEqual(incidentMessageDetails(message, "source.heartbeat", "ru", restored), {
+    title: "Сборщик снова отправляет данные",
+    body: "nas-kernel\nПоследний отчёт · 2026-09-13 04:12 UTC",
+  });
+});

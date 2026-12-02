@@ -11,10 +11,12 @@ import { HOST_BOOT_KIND, decodeHostBoot } from "./hostBootEvidence";
 import { decodeHostPressure, pressureSignalForKind } from "./hostPressurePolicy";
 import { decodeHttpEvidence } from "./httpJournal";
 
+import { decodeSmartReading } from "./smartHistory";
+import { SOURCE_HEARTBEAT_KIND, decodeSourceHeartbeat } from "./sourceHeartbeat";
 import { THIN_POOL_SAMPLE, decodeThinPool, thinPoolKinds } from "./thinPoolPolicy";
 
 type Message = { title: string; body: string };
-type Evidence = { kind: string; facts: string };
+type Evidence = { kind: string; facts: string; resourceId?: string };
 
 // Use only validated fields from the observation that triggered this alert.
 export function incidentMessageDetails(
@@ -81,6 +83,32 @@ export function incidentMessageDetails(
     if (reading) return { ...message, body: `${message.body} · ${reading.path}` };
   }
   const copy = ru ? ruEvidenceLabels : enEvidenceLabels;
+  if (incidentKind === "disk.smart" && kind === "disk.smart-reading") {
+    const reading = decodeSmartReading(facts);
+    if (!reading) return;
+    const counters = ["reallocated", "pending", "uncorrectable", "interfaceErrors", "mediaErrors", "wearPercent"] as const;
+    const metrics = counters.flatMap(key => {
+      const value = reading[key];
+      return value === null ? [] : [`${copy.smartMetrics[key]} ${value}${key === "wearPercent" ? "%" : ""}`];
+    });
+    const verdicts = ru
+      ? { passed: "Пройдена", failed: "Не пройдена", unknown: "Нет данных" }
+      : { passed: "Passed", failed: "Failed", unknown: "No data" };
+    const body = [
+      `${reading.label} · ${reading.node}`, metrics.join(" · "), `SMART · ${verdicts[reading.verdict]}`,
+    ].filter(Boolean).join("\n");
+    return { ...message, body };
+  }
+  if (incidentKind === SOURCE_HEARTBEAT_KIND && kind === SOURCE_HEARTBEAT_KIND) {
+    const heartbeat = decodeSourceHeartbeat(facts);
+    const source = observation.resourceId;
+    if (!heartbeat || !source || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(source)) return;
+    const title = heartbeat.status === "missing"
+      ? ru ? "Сборщик перестал отправлять данные" : "Collector stopped reporting"
+      : ru ? "Сборщик снова отправляет данные" : "Collector is reporting again";
+    const timestamp = heartbeat.lastSuccessAt.toISOString().slice(0, 16).replace("T", " ");
+    return { title, body: `${source}\n${ru ? "Последний отчёт" : "Last report"} · ${timestamp} UTC` };
+  }
   if (incidentKind === HOST_BOOT_KIND && kind === HOST_BOOT_KIND) {
     const boot = decodeHostBoot(facts);
     if (boot) return { ...message, body: boot.label };

@@ -9,6 +9,16 @@ export function compareReleasePeers(a: Peers, b: Peers) {
   return (releasePeerCount(b) ?? -1) - (releasePeerCount(a) ?? -1) || (b.seeders ?? -1) - (a.seeders ?? -1);
 }
 
+export function qbitStreamingAddParams(url: string, category: string, tag: string) {
+  return new URLSearchParams({
+    urls: url,
+    category,
+    tags: tag,
+    sequentialDownload: "true",
+    firstLastPiecePrio: "true",
+  });
+}
+
 export function qbitAcceptedAdd(status: number, body: string) {
   if (status < 200 || status >= 300) return false;
   const result = body.trim();

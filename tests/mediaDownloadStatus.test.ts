@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl } from "../src/lib/mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, findRequestQueueProblem, matchRequestDownload, matchesMediaRequestQuery, mediaRequestGroup, mediaRequestStage, seerrLibraryAvailability, qbitAcceptedAdd, qbitStreamingAddParams, queuedTorrentHash, releaseDownloadUrl } from "../src/lib/mediaDownloadStatus";
 
 test("prioritizes total peers and uses seeders to break ties", () => {
   const releases = [{}, {seeders: 9}, {seeders: 3, leechers: 8}, {seeders: 11}];
@@ -150,4 +150,15 @@ test("searches request titles, original titles and release years together", () =
   assert.equal(matchesMediaRequestQuery(request, "celebration 2010"), true);
   assert.equal(matchesMediaRequestQuery(request, "ёлки 2011"), false);
   assert.equal(matchesMediaRequestQuery(request, "   "), true);
+});
+
+test("direct downloads request sequential pieces and prioritize the first and last pieces", () => {
+  const request = qbitStreamingAddParams("magnet:?xt=urn:btih:example", "movies", "homeplace-test");
+  assert.deepEqual(Object.fromEntries(request), {
+    urls: "magnet:?xt=urn:btih:example",
+    category: "movies",
+    tags: "homeplace-test",
+    sequentialDownload: "true",
+    firstLastPiecePrio: "true",
+  });
 });

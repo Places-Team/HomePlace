@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { seerrJellyfinItemId } from "./jellyfinLinks";
 import { mediaRequestPageInfo, mediaYear, mediaYearPath } from "./mediaPagination";
 import { createRequestMetadataCache } from "./mediaRequestMetadata";
-import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, queuedTorrentHash, releaseDownloadUrl, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
+import { arrSearchState, compareReleasePeers, qbitAcceptedAdd, qbitStreamingAddParams, queuedTorrentHash, releaseDownloadUrl, seerrLibraryAvailability, type ArrQueueProblem, type MediaDownloadLink, type RequestLibraryAvailability } from "./mediaDownloadStatus";
 import { limitedBytes, limitedJson } from "./outbound";
 import { readCachedJson, writeCachedJson } from "./mediaCache";
 import { arrQueueMessage, arrQueueProblem, readMediaServiceHealth, readProwlarrIndexerPauses, type MediaServiceIssue } from "./mediaServiceHealth";
@@ -1585,11 +1585,7 @@ export async function addRawMediaRelease(input: {
         referer: session.cfg.url,
         "content-type": "application/x-www-form-urlencoded",
       },
-      body: new URLSearchParams({
-        urls: release.downloadUrl,
-        category,
-        tags: tag,
-      }),
+      body: qbitStreamingAddParams(release.downloadUrl, category, tag),
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(20000),
